@@ -40,7 +40,7 @@
   <!-- Splash Screen -->
   <div id="splash-screen">
     <div class="splash-content">
-      <div class="splash-icon">⏰</div>
+      <img src="icons/icon-192.png" alt="Pareshaan" class="splash-icon-img" />
       <h1 class="splash-title">Pareshaan</h1>
       <p class="splash-sub">Stay on track. Stay focused.</p>
       <div class="splash-loader">
@@ -58,6 +58,26 @@
       <input type="password" id="pin-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="pin-input-field" placeholder="••••" autocomplete="off" />
       <p id="pin-error" class="pin-error hidden">Incorrect PIN. Try again.</p>
       <button class="btn-primary" id="pin-unlock-btn">🔓 Unlock</button>
+    </div>
+  </div>
+
+  <!-- First-launch name setup -->
+  <div id="name-setup-overlay" class="hidden">
+    <div class="pin-lock-content">
+      <div class="pin-lock-icon">😊</div>
+      <h2>What should we call you?</h2>
+      <p>Pareshaan will use this to greet you each time you open the app.</p>
+      <input type="text" id="name-setup-input" class="form-input" placeholder="Your name" maxlength="24" autocomplete="off" />
+      <button class="btn-primary" id="name-setup-btn" style="margin-top:14px;">Continue →</button>
+    </div>
+  </div>
+
+  <!-- Greeting animation shown every time the app opens -->
+  <div id="greeting-overlay" class="hidden">
+    <div class="greeting-content">
+      <div class="greeting-icon">⏰</div>
+      <h2 id="greeting-title">Hello! 👋</h2>
+      <p id="greeting-sub">Ready to make today count?</p>
     </div>
   </div>
 
@@ -96,13 +116,18 @@
     <!-- Header -->
     <header class="app-header">
       <div class="header-left">
-        <div class="app-logo">⏰</div>
+        <div class="app-logo">
+          <img src="icons/icon-96.png" alt="Pareshaan" class="app-logo-img" />
+        </div>
         <div class="header-title">
           <h1>Pareshaan</h1>
-          <span id="current-date" class="header-date"></span>
+          <span id="header-greeting" class="header-greeting"></span>
         </div>
       </div>
       <div class="header-right">
+        <button id="notes-btn" class="icon-btn" title="Quick Notes" aria-label="Quick notes">
+          <span>📝</span>
+        </button>
         <button id="theme-toggle" class="icon-btn" title="Toggle Theme" aria-label="Toggle dark/light mode">
           <span id="theme-icon">☀️</span>
         </button>
@@ -111,6 +136,10 @@
         </button>
       </div>
     </header>
+    <div class="header-subline">
+      <span id="current-date" class="header-date"></span>
+      <span class="header-tagline">Stay on track. Stay focused.</span>
+    </div>
 
     <!-- Live Clock -->
     <section class="clock-section">
@@ -123,6 +152,13 @@
           <div class="pulse-ring delay-2"></div>
         </div>
       </div>
+    </section>
+
+    <!-- Daily Motivational Quote -->
+    <section class="quote-card">
+      <span class="quote-mark">❝</span>
+      <p id="quote-text" class="quote-text">Loading today's motivation...</p>
+      <p id="quote-author" class="quote-author">—</p>
     </section>
 
     <!-- Stats Bar -->
@@ -340,6 +376,7 @@
       <section id="tab-insights" class="tab-panel">
         <div class="panel-header">
           <h2 data-i18n="insights_title">📊 Insights</h2>
+          <button class="btn-secondary" id="export-insights-image">🖼️ Export Image</button>
         </div>
 
         <div class="insights-cards-row">
@@ -361,8 +398,23 @@
         </div>
 
         <div class="insights-section">
+          <h3>This Week vs Last Week</h3>
+          <div id="week-comparison" class="week-comparison"></div>
+        </div>
+
+        <div class="insights-section">
+          <h3>Activity Heatmap (last 6 months)</h3>
+          <div id="activity-heatmap" class="activity-heatmap"></div>
+        </div>
+
+        <div class="insights-section">
           <h3>By Category</h3>
           <div id="category-breakdown" class="category-breakdown"></div>
+        </div>
+
+        <div class="insights-section">
+          <h3>🏅 Achievements</h3>
+          <div id="badges-grid" class="badges-grid"></div>
         </div>
       </section>
 
@@ -370,6 +422,25 @@
       <section id="tab-settings" class="tab-panel">
         <div class="panel-header">
           <h2 data-i18n="settings_title">⚙️ Settings</h2>
+        </div>
+
+        <div class="settings-group">
+          <label class="settings-label">😊 Your Name</label>
+          <div class="form-row" style="margin-top:0;">
+            <input type="text" id="settings-name-input" class="form-input" placeholder="Your name" maxlength="24" />
+            <button class="btn-secondary" id="save-name-btn">Save</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-row">
+            <label class="settings-label">🔊 App Sounds</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="settings-sound-enabled" checked />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <p class="field-hint">Turns off notification/completion sound effects. Alarms still ring so you never miss one.</p>
         </div>
 
         <div class="settings-group">
@@ -403,6 +474,59 @@
         </div>
 
         <div class="settings-group">
+          <label class="settings-label">🔁 Max Snoozes Per Alarm</label>
+          <select id="settings-max-snoozes" class="form-select">
+            <option value="0">Unlimited</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+          </select>
+        </div>
+
+        <div class="settings-group">
+          <label class="settings-label">🧩 Alarm Dismiss Challenge</label>
+          <select id="settings-dismiss-challenge" class="form-select">
+            <option value="none">None — just tap Stop</option>
+            <option value="math">🔢 Math problem</option>
+            <option value="shake">📳 Shake phone</option>
+          </select>
+          <label class="checkbox-label" style="margin-top:10px;">
+            <input type="checkbox" id="settings-volume-ramp" />
+            <span class="checkmark"></span>
+            🔊 Gradually increase alarm volume
+          </label>
+        </div>
+
+        <div class="settings-group">
+          <label class="settings-label">🎯 Goals</label>
+          <div class="form-row">
+            <div class="form-group half">
+              <label>Daily task goal</label>
+              <input type="number" id="settings-daily-goal" min="0" max="50" class="form-input" placeholder="0 = off" />
+            </div>
+            <div class="form-group half">
+              <label>Weekly task goal</label>
+              <input type="number" id="settings-weekly-goal" min="0" max="200" class="form-input" placeholder="0 = off" />
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <label class="settings-label">🔤 Font Size</label>
+          <select id="settings-font-size" class="form-select">
+            <option value="small">Small</option>
+            <option value="medium">Medium</option>
+            <option value="large">Large</option>
+          </select>
+          <label class="checkbox-label" style="margin-top:10px;">
+            <input type="checkbox" id="settings-high-contrast" />
+            <span class="checkmark"></span>
+            ♿ High-contrast mode
+          </label>
+        </div>
+
+        <div class="settings-group">
           <div class="settings-row">
             <label class="settings-label">🔒 App Lock (PIN)</label>
             <label class="toggle-switch">
@@ -412,8 +536,36 @@
           </div>
           <div class="pin-setup-fields hidden" id="pin-setup-fields">
             <input type="password" id="pin-setup-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input" placeholder="Set a 4-digit PIN" />
+            <input type="password" id="pin-setup-confirm-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input hidden" placeholder="Confirm your PIN" />
             <button class="btn-secondary" id="pin-setup-confirm-btn">Set PIN</button>
           </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-row">
+            <label class="settings-label">🎓 Tutorial</label>
+            <button class="btn-secondary btn-small" id="replay-tutorial-btn">Replay</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-row">
+            <label class="settings-label">📑 Task Templates</label>
+          </div>
+          <p class="field-hint">Manage templates from the "Add Task" form — open it and look for the Templates row.</p>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-row">
+            <label class="settings-label">🔔 Notification History</label>
+            <button class="btn-danger btn-small" id="clear-notification-history">Clear</button>
+          </div>
+          <div id="notification-history-list" class="notification-history-list"></div>
+        </div>
+
+        <div class="settings-group">
+          <label class="settings-label">💾 Storage</label>
+          <p id="storage-info" class="field-hint">Calculating...</p>
         </div>
 
         <div class="settings-note">
@@ -424,9 +576,10 @@
       <!-- ABOUT TAB -->
       <section id="tab-about" class="tab-panel">
         <div class="about-card">
-          <div class="about-logo">⏰</div>
+          <img src="icons/icon-192.png" alt="Pareshaan logo" class="about-logo-img" />
           <h2 class="about-title">Pareshaan</h2>
-          <p class="about-version">Version 3.0.0</p>
+          <p class="about-subtitle">Your daily tasks, alarms & reminders — all in one place.</p>
+          <p class="about-version">Version 5.0.0</p>
           <p class="about-desc">
             Pareshaan is a smart daily task manager and reminder app that keeps you on top of everything you need to do.
             Never forget a task again — Pareshaan's got you covered! 😄
@@ -434,6 +587,8 @@
           <div class="about-features">
             <div class="feature-item">✅ Tasks with Subtasks & Tags</div>
             <div class="feature-item">🔁 Recurring Tasks</div>
+            <div class="feature-item">📝 Quick Notes</div>
+            <div class="feature-item">💬 Daily Motivation Quote</div>
             <div class="feature-item">↕️ Drag & Drop Reorder</div>
             <div class="feature-item">☑️ Bulk Select Actions</div>
             <div class="feature-item">📅 Calendar & Week View</div>
@@ -452,20 +607,20 @@
             <div class="feature-item">⬆️ Auto Update Detection</div>
           </div>
           <div class="about-divider"></div>
-          <div class="about-made">
-            <span class="made-heart">❤️</span>
-            <span>Made with love by</span>
-            <strong class="made-name">Manish Rajdoot</strong>
-          </div>
-          <div class="about-social">
-            <a href="https://github.com/manishrajdoot" target="_blank" class="social-link">
-              <span>🐙</span> GitHub
-            </a>
-          </div>
+          <a href="https://github.com/manishrajdoot" target="_blank" class="dev-credit-badge">
+            <span class="dev-avatar">MR</span>
+            <span class="dev-credit-text">
+              <strong>Manish Rajdoot</strong>
+              <small>Developer ❤️</small>
+            </span>
+          </a>
           <div class="about-actions">
             <button class="btn-secondary" id="export-data">📤 Export Backup</button>
             <button class="btn-secondary" id="import-data">📥 Import Backup</button>
             <input type="file" id="import-file-input" accept="application/json" class="hidden" />
+            <button class="btn-secondary" id="export-ics">📆 Export to Calendar (.ics)</button>
+            <button class="btn-secondary" id="import-ics">📆 Import Calendar (.ics)</button>
+            <input type="file" id="import-ics-input" accept=".ics,text/calendar" class="hidden" />
             <button class="btn-danger" id="clear-all-data">🗑️ Clear All Data</button>
           </div>
         </div>
@@ -505,8 +660,15 @@
       </div>
       <div class="modal-body">
         <div class="form-group">
+          <label>Templates</label>
+          <div id="template-chip-list" class="template-chip-list"></div>
+        </div>
+        <div class="form-group">
           <label>Task Title *</label>
-          <input type="text" id="task-title" placeholder="What needs to be done?" class="form-input" maxlength="100" />
+          <div class="input-with-btn">
+            <input type="text" id="task-title" placeholder="What needs to be done?" class="form-input" maxlength="100" />
+            <button type="button" class="voice-btn" id="voice-input-btn" title="Voice input">🎙️</button>
+          </div>
         </div>
         <div class="form-group">
           <label>Description</label>
@@ -558,6 +720,27 @@
             <input type="text" id="task-tags" placeholder="e.g. urgent, home" class="form-input" maxlength="120" />
           </div>
         </div>
+        <div class="form-group hidden" id="recurrence-end-wrap">
+          <label>Ends</label>
+          <select id="task-recur-end-type" class="form-select">
+            <option value="never">Never</option>
+            <option value="date">On a date</option>
+            <option value="count">After a number of times</option>
+          </select>
+          <div class="form-row hidden" id="recur-end-date-field">
+            <input type="date" id="task-recur-end-date" class="form-input" />
+          </div>
+          <div class="form-row hidden" id="recur-end-count-field">
+            <input type="number" id="task-recur-end-count" min="1" max="365" value="5" class="form-input" />
+            <span class="field-hint">occurrences</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Depends On (blocks completion until this is done)</label>
+          <select id="task-depends-on" class="form-select">
+            <option value="">None</option>
+          </select>
+        </div>
         <div class="form-group">
           <label>Link / Note URL</label>
           <input type="url" id="task-link" placeholder="https://..." class="form-input" maxlength="300" />
@@ -576,6 +759,15 @@
             <input type="text" id="subtask-new-input" placeholder="Add a subtask..." class="form-input" maxlength="80" />
             <button class="btn-secondary btn-subtask-add" id="add-subtask-btn">+ Add</button>
           </div>
+        </div>
+        <div class="form-group">
+          <label>Attachments (photos, PDFs — up to 8 MB each)</label>
+          <div id="attachment-editor-list" class="attachment-editor-list"></div>
+          <label class="btn-secondary btn-file-label" for="task-attachment-upload">📎 Add File(s)</label>
+          <input type="file" id="task-attachment-upload" accept="image/*,.pdf" multiple class="hidden" />
+        </div>
+        <div class="form-group">
+          <button type="button" class="btn-secondary" id="save-as-template-btn">📑 Save as Template</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -715,6 +907,35 @@
     </div>
   </div>
 
+  <!-- Quick Notes Modal (side notes) -->
+  <div class="modal-overlay hidden" id="notes-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>📝 Quick Notes</h3>
+        <button class="modal-close" data-close="notes-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="note-add-row">
+          <textarea id="new-note-input" class="form-textarea" rows="2" maxlength="200" placeholder="Jot something down..."></textarea>
+          <div class="note-color-picker">
+            <button class="note-color-btn color-yellow active" data-color="yellow" title="Yellow"></button>
+            <button class="note-color-btn color-pink" data-color="pink" title="Pink"></button>
+            <button class="note-color-btn color-blue" data-color="blue" title="Blue"></button>
+            <button class="note-color-btn color-green" data-color="green" title="Green"></button>
+            <button class="note-color-btn color-purple" data-color="purple" title="Purple"></button>
+            <button class="btn-primary btn-small" id="add-note-btn">+ Add</button>
+          </div>
+        </div>
+        <div class="notes-grid" id="notes-grid"></div>
+        <div class="empty-state" id="notes-empty" style="display:none;">
+          <div class="empty-icon">📝</div>
+          <h3>No notes yet!</h3>
+          <p>Jot down quick thoughts, links, or reminders here.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Alarm Ringing Modal -->
   <div class="modal-overlay hidden" id="alarm-ring-modal">
     <div class="modal alarm-ring-modal">
@@ -728,10 +949,42 @@
       </div>
       <h2 id="ring-label">Wake Up!</h2>
       <p id="ring-time" class="ring-time">00:00</p>
+
+      <!-- Math dismiss challenge -->
+      <div id="dismiss-challenge-box" class="dismiss-challenge-box hidden">
+        <p class="challenge-label">Solve to stop the alarm:</p>
+        <p id="challenge-question" class="challenge-question">? + ? = ?</p>
+        <input type="number" id="challenge-answer-input" class="challenge-answer-input" placeholder="Answer" />
+        <button class="btn-primary" id="challenge-submit-btn">Submit</button>
+      </div>
+
+      <!-- Shake dismiss challenge -->
+      <div id="shake-challenge-box" class="dismiss-challenge-box hidden">
+        <p class="challenge-label">📳 Shake your phone to stop the alarm!</p>
+        <div class="shake-progress-track">
+          <div class="shake-progress-fill" id="shake-progress-fill"></div>
+        </div>
+        <p id="shake-progress-label" class="shake-progress-label">0 / 10 shakes</p>
+        <p id="shake-fallback-note" class="field-hint hidden">Motion sensor unavailable — tap the button below instead.</p>
+        <button class="btn-secondary" id="shake-tap-btn">👆 Tap instead</button>
+      </div>
+
       <div class="ring-actions">
         <button class="btn-snooze" id="snooze-btn">😴 Snooze</button>
         <button class="btn-stop" id="stop-alarm-btn">✅ Stop</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Onboarding Tutorial -->
+  <div id="onboarding-overlay" class="hidden">
+    <div class="onboarding-content">
+      <button class="onboarding-skip" id="onboarding-skip-btn">Skip</button>
+      <div class="onboarding-icon" id="onboarding-icon">👋</div>
+      <h2 id="onboarding-title">Welcome to Pareshaan!</h2>
+      <p id="onboarding-desc">Your all-in-one daily task manager.</p>
+      <div class="onboarding-dots" id="onboarding-dots"></div>
+      <button class="btn-primary" id="onboarding-next-btn">Next →</button>
     </div>
   </div>
 
@@ -759,6 +1012,8 @@
   </div>
 
   <!-- Main JS -->
+  <!-- html2canvas: used only for the optional "Export Insights as Image" feature -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

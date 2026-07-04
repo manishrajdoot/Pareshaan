@@ -1,14 +1,10 @@
 # ⏰ Pareshaan
 
-⏰ Pareshaan — A beautiful PWA for daily tasks, alarms & reminders. Mobile installable, offline-ready, dark mode, push notifications, vibration & audio alerts. Made by Manish Rajdoot.
-
-[Live Demo](https://manishrajdoot.github.io/Pareshaan/)
-
 **A beautiful, installable PWA for daily tasks, alarms & reminders.**
 
 Offline-ready · Dark/Light mode · Push notifications · Vibration & audio alerts · Works on mobile and desktop.
 
-![Version](https://img.shields.io/badge/version-3.0.0-7c3aed?style=flat-square)
+![Version](https://img.shields.io/badge/version-5.0.0-7c3aed?style=flat-square)
 ![License](https://img.shields.io/badge/license-Boost%201.0-blue?style=flat-square)
 ![PWA](https://img.shields.io/badge/PWA-installable-success?style=flat-square)
 
@@ -60,6 +56,10 @@ Offline-ready · Dark/Light mode · Push notifications · Vibration & audio aler
   or iOS today.
 - **True background location reminders** — browsers restrict geofencing to when the
   page is open; see the note above.
+- **Browser extension / Siri & Google Assistant shortcuts** — a browser extension is a
+  separate project (its own manifest, codebase, and store listing) and isn't bundled
+  here. True Siri/Assistant integration needs a native app; the closest PWA equivalent
+  (home-screen long-press quick actions) already works via `manifest.json` shortcuts.
 
 ## 🚀 Live Demo
 
@@ -124,7 +124,38 @@ PIN lock, note it's a local deterrent (stored on-device), not encryption.
 ## 🧩 Tech Stack
 
 Plain HTML, CSS, and vanilla JavaScript — no frameworks, no build tools, no dependencies.
-Uses native Web APIs: Service Worker, Notifications, Vibration, Web Audio, Geolocation.
+Uses native Web APIs: Service Worker, Notifications, Vibration, Web Audio, Geolocation,
+IndexedDB (file attachments), Web Speech API (voice input), and DeviceMotion (shake-to-dismiss).
+The optional "Export Insights as Image" feature loads html2canvas from a CDN, and the daily
+motivational quote tries a public quotes API — both need an internet connection to fetch
+fresh content and fall back gracefully (a bundled quote list) when offline; everything else
+works fully offline.
+
+## 🗺️ What's New in v5.0.0
+
+- Custom app icon/logo (clock + checkmark) generated for every required size, replacing the emoji placeholder
+- First-launch name setup, PIN confirmation step, and an animated "Hello, {name}" greeting every time the app opens
+- Daily motivational quote card (fetched from a free quotes API with an offline-safe local fallback list, capped to a short length)
+- Quick Notes — a lightweight sticky-notes panel for jotting things down outside the task list
+- More Settings: editable name, master sound on/off, replay tutorial, storage usage info
+- Compact developer credit badge on the About tab
+- Better responsive layout — centers nicely on tablets/desktops instead of stretching edge-to-edge
+
+## 🗺️ What's New in v4.0.0
+
+- Swipe right to complete, swipe left to delete (mobile)
+- Task templates, dependencies, and a per-task Pomodoro/time tracker
+- Real file attachments (photos, PDFs) stored locally via IndexedDB
+- Recurring tasks can now end after a date or a number of occurrences
+- Alarm dismiss challenges (math problem or shake-to-dismiss) and a snooze limit
+- Gradual alarm volume increase
+- Activity heatmap, week-over-week comparison, and an Insights image export
+- Achievements/badges and daily & weekly goals
+- Google Calendar (.ics) import/export
+- Font size control and a high-contrast accessibility mode
+- First-run onboarding walkthrough
+- Notification history log
+- Voice input for adding tasks (where supported by the browser)
 
 ## 🗺️ What's New in v3.0.0
 
@@ -154,4 +185,3 @@ Licensed under the [Boost Software License 1.0](LICENSE).
 ## ❤️ Credits
 
 Made with love by **[Manish Rajdoot](https://github.com/manishrajdoot)**.
-

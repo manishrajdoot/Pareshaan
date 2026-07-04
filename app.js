@@ -17,17 +17,33 @@ const defaultState = {
   tasks: [],
   alarms: [],
   reminders: [],
+  taskTemplates: [],
+  notificationHistory: [],
+  badges: [],
+  notes: [],
   settings: {
     theme: 'dark',
     accentColor: 'purple',
     language: 'en',
+    userName: '',
+    setupComplete: false,
+    soundEnabled: true,
     dailyReminder: false,
     dailyReminderTime: '08:00',
     notificationsEnabled: false,
     snoozeMinutes: 5,
+    maxSnoozes: 3,
+    dismissChallenge: 'none',
+    volumeRamp: false,
     pinEnabled: false,
     pinCode: '',
-    lastBackupPrompt: 0
+    lastBackupPrompt: 0,
+    fontSize: 'medium',
+    highContrast: false,
+    dailyGoal: 0,
+    weeklyGoal: 0,
+    onboardingSeen: false,
+    dailyQuote: null
   }
 };
 
@@ -47,6 +63,7 @@ let lastDeleted = null;
 let undoTimeout = null;
 let newServiceWorker = null;
 let modalSubtasks = [];
+let modalAttachments = [];
 let pendingCustomSound = null;
 let bulkMode = false;
 let selectedTaskIds = new Set();
@@ -56,6 +73,14 @@ let calendarMode = 'month';
 let locationWatchId = null;
 let sessionUnlocked = false;
 let draggedTaskId = null;
+let swipeStartX = 0;
+let swipeCurrentCard = null;
+let pomodoroTimers = {}; // taskId -> { intervalId, startedAt, seconds }
+let activeChallengeAnswer = null;
+let alarmSnoozeCount = 0;
+let currentAlarmVolumeInterval = null;
+let mediaRecorderRef = null;
+let speechRecognitionRef = null;
 
 // =============================================
 // TRANSLATIONS (EN / HI)
@@ -129,8 +154,14 @@ function loadState() {
     if (saved) {
       const parsed = JSON.parse(saved);
       const merged = { ...defaultState, ...parsed, settings: { ...defaultState.settings, ...parsed.settings } };
+      merged.taskTemplates = merged.taskTemplates || [];
+      merged.notificationHistory = merged.notificationHistory || [];
+      merged.badges = merged.badges || [];
+      merged.notes = merged.notes || [];
       merged.tasks = (merged.tasks || []).map((task, i) => ({
         subtasks: [], tags: [], link: '', recurrence: 'none', order: i,
+        dependsOn: null, timeSpentSeconds: 0, attachments: [],
+        recurrenceEndType: 'never', recurrenceEndDate: '', recurrenceEndCount: 0, occurrenceCount: 0,
         ...task
       }));
       merged.alarms = (merged.alarms || []).map(alarm => ({
@@ -206,6 +237,225 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDuration(totalSeconds) {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = Math.floor(totalSeconds % 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+// =============================================
+// QUICK NOTES (side notes, like a sticky-notes widget)
+// =============================================
+
+const NOTE_COLORS = ['yellow', 'pink', 'blue', 'green', 'purple'];
+
+function renderNotes() {
+  const container = document.getElementById('notes-grid');
+  const empty = document.getElementById('notes-empty');
+  if (!container) return;
+  const notes = state.notes || [];
+
+  if (notes.length === 0) {
+    if (empty) empty.style.display = 'block';
+    container.innerHTML = '';
+    return;
+  }
+  if (empty) empty.style.display = 'none';
+
+  container.innerHTML = notes.slice().sort((a, b) => b.createdAt - a.createdAt).map(note => `
+    <div class="sticky-note note-${note.color}" data-id="${note.id}">
+      <button class="note-delete" data-id="${note.id}" title="Delete">✕</button>
+      <p class="note-text">${escapeHtml(note.text)}</p>
+      <span class="note-time">${new Date(note.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+    </div>
+  `).join('');
+}
+
+function addQuickNote() {
+  const input = document.getElementById('new-note-input');
+  const text = input?.value.trim();
+  if (!text) return;
+  const activeColorBtn = document.querySelector('.note-color-btn.active');
+  const color = activeColorBtn ? activeColorBtn.dataset.color : 'yellow';
+  state.notes.unshift({ id: generateId(), text, color, createdAt: Date.now() });
+  saveState();
+  if (input) input.value = '';
+  renderNotes();
+  showToast('📝', 'Note added!');
+}
+
+function deleteQuickNote(id) {
+  state.notes = state.notes.filter(n => n.id !== id);
+  saveState();
+  renderNotes();
+}
+
+function openNotesPanel() {
+  renderNotes();
+  document.getElementById('notes-modal')?.classList.remove('hidden');
+}
+
+// =============================================
+// DAILY MOTIVATIONAL QUOTES
+// =============================================
+
+const LOCAL_QUOTES = [
+  { text: "Small steps every day lead to big changes.", author: "Unknown" },
+  { text: "You don't have to be great to start, but you have to start to be great.", author: "Zig Ziglar" },
+  { text: "Discipline is choosing between what you want now and what you want most.", author: "Abraham Lincoln" },
+  { text: "The secret of getting ahead is getting started.", author: "Mark Twain" },
+  { text: "Progress, not perfection.", author: "Unknown" },
+  { text: "Do something today that your future self will thank you for.", author: "Unknown" },
+  { text: "A little progress each day adds up to big results.", author: "Unknown" },
+  { text: "Your only limit is your mind.", author: "Unknown" },
+  { text: "Focus on being productive instead of busy.", author: "Tim Ferriss" },
+  { text: "Well begun is half done.", author: "Aristotle" },
+  { text: "Don't watch the clock; do what it does. Keep going.", author: "Sam Levenson" },
+  { text: "Success is the sum of small efforts repeated daily.", author: "Robert Collier" },
+  { text: "The future depends on what you do today.", author: "Mahatma Gandhi" },
+  { text: "Believe you can, and you're halfway there.", author: "Theodore Roosevelt" },
+  { text: "Action is the foundational key to all success.", author: "Pablo Picasso" },
+  { text: "Every accomplishment starts with the decision to try.", author: "Unknown" },
+  { text: "Push yourself, because no one else is going to do it for you.", author: "Unknown" },
+  { text: "Great things never come from comfort zones.", author: "Unknown" },
+  { text: "Dream it. Wish it. Do it.", author: "Unknown" },
+  { text: "Wake up with determination, go to bed with satisfaction.", author: "Unknown" },
+  { text: "The way to get started is to quit talking and begin doing.", author: "Walt Disney" },
+  { text: "Don't wait for opportunity. Create it.", author: "Unknown" },
+  { text: "Little things make big days.", author: "Unknown" },
+  { text: "It always seems impossible until it's done.", author: "Nelson Mandela" },
+  { text: "You are never too old to set a new goal.", author: "C.S. Lewis" },
+  { text: "One day or day one. You decide.", author: "Unknown" },
+  { text: "What you do today can improve all your tomorrows.", author: "Ralph Marston" },
+  { text: "Consistency is what transforms average into excellence.", author: "Unknown" },
+  { text: "Start where you are. Use what you have. Do what you can.", author: "Arthur Ashe" },
+  { text: "Energy and persistence conquer all things.", author: "Benjamin Franklin" }
+];
+
+function getDayOfYear() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), 0, 0);
+  return Math.floor((now - start) / (1000 * 60 * 60 * 24));
+}
+
+function getLocalDailyQuote() {
+  const idx = getDayOfYear() % LOCAL_QUOTES.length;
+  return LOCAL_QUOTES[idx];
+}
+
+async function loadDailyQuote() {
+  const today = getTodayDateString();
+  const cached = state.settings.dailyQuote;
+
+  if (cached && cached.date === today) {
+    renderQuoteCard(cached.text, cached.author);
+    return;
+  }
+
+  // Show a local quote immediately so the card never looks empty, then
+  // try to refresh with a fresh online quote for today.
+  const fallback = getLocalDailyQuote();
+  renderQuoteCard(fallback.text, fallback.author);
+
+  try {
+    const res = await fetch('https://api.quotable.io/random?tags=motivational|inspirational|success&maxLength=110');
+    if (!res.ok) throw new Error('quote fetch failed');
+    const data = await res.json();
+    if (data && data.content) {
+      state.settings.dailyQuote = { text: data.content, author: data.author || 'Unknown', date: today };
+      saveState();
+      renderQuoteCard(data.content, data.author || 'Unknown');
+      return;
+    }
+    throw new Error('bad response');
+  } catch (e) {
+    // Offline or API unavailable — keep the local fallback quote for today
+    state.settings.dailyQuote = { text: fallback.text, author: fallback.author, date: today };
+    saveState();
+  }
+}
+
+function renderQuoteCard(text, author) {
+  const textEl = document.getElementById('quote-text');
+  const authorEl = document.getElementById('quote-author');
+  if (textEl) textEl.textContent = `"${text}"`;
+  if (authorEl) authorEl.textContent = `— ${author}`;
+}
+
+// =============================================
+// ATTACHMENT STORAGE (IndexedDB — for real files)
+// =============================================
+
+const AttachmentDB = {
+  dbName: 'pareshaan_attachments',
+  storeName: 'files',
+  dbPromise: null,
+
+  open() {
+    if (this.dbPromise) return this.dbPromise;
+    this.dbPromise = new Promise((resolve, reject) => {
+      if (!('indexedDB' in window)) { reject(new Error('IndexedDB not supported')); return; }
+      const req = indexedDB.open(this.dbName, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(this.storeName)) {
+          db.createObjectStore(this.storeName, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return this.dbPromise;
+  },
+
+  async save(id, name, type, blob) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(this.storeName, 'readwrite');
+      tx.objectStore(this.storeName).put({ id, name, type, blob, size: blob.size, createdAt: Date.now() });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  async get(id) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(this.storeName, 'readonly');
+      const req = tx.objectStore(this.storeName).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async delete(id) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(this.storeName, 'readwrite');
+      tx.objectStore(this.storeName).delete(id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  async openFile(id) {
+    const record = await this.get(id);
+    if (!record) { showToast('❌', 'Attachment not found'); return; }
+    const url = URL.createObjectURL(record.blob);
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+};
+
 // =============================================
 // AUDIO ENGINE
 // =============================================
@@ -213,6 +463,8 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
 const AudioEngine = {
   ctx: null,
   customAudioEl: null,
+  masterGain: null,
+  volumeRampInterval: null,
 
   getCtx() {
     if (!this.ctx) {
@@ -224,6 +476,42 @@ const AudioEngine = {
     return this.ctx;
   },
 
+  getMasterGain(ctx) {
+    if (!this.masterGain) {
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.value = 1;
+      this.masterGain.connect(ctx.destination);
+    }
+    return this.masterGain;
+  },
+
+  startVolumeRamp(durationSeconds = 25) {
+    this.resetVolumeRamp();
+    const ctx = this.getCtx();
+    if (ctx) {
+      const master = this.getMasterGain(ctx);
+      master.gain.setValueAtTime(0.15, ctx.currentTime);
+      master.gain.linearRampToValueAtTime(1, ctx.currentTime + durationSeconds);
+    }
+    if (this.customAudioEl) {
+      this.customAudioEl.volume = 0.15;
+      let step = 0;
+      const totalSteps = 20;
+      this.volumeRampInterval = setInterval(() => {
+        step++;
+        this.customAudioEl.volume = Math.min(1, 0.15 + (0.85 * step / totalSteps));
+        if (step >= totalSteps) clearInterval(this.volumeRampInterval);
+      }, (durationSeconds * 1000) / totalSteps);
+    }
+  },
+
+  resetVolumeRamp() {
+    if (this.volumeRampInterval) clearInterval(this.volumeRampInterval);
+    if (this.masterGain) this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    if (this.masterGain) this.masterGain.gain.setValueAtTime(1, this.ctx ? this.ctx.currentTime : 0);
+    if (this.customAudioEl) this.customAudioEl.volume = 1;
+  },
+
   playBell(repeat = false) {
     const ctx = this.getCtx();
     if (!ctx) return;
@@ -231,7 +519,7 @@ const AudioEngine = {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getMasterGain(ctx));
       osc.type = 'sine';
       osc.frequency.setValueAtTime(880, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.5);
@@ -252,7 +540,7 @@ const AudioEngine = {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.getMasterGain(ctx));
         osc.type = 'square';
         osc.frequency.setValueAtTime(1000, ctx.currentTime + offset);
         gain.gain.setValueAtTime(0.3, ctx.currentTime + offset);
@@ -274,7 +562,7 @@ const AudioEngine = {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.getMasterGain(ctx));
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.15);
         gain.gain.setValueAtTime(0.4, ctx.currentTime + i * 0.15);
@@ -295,7 +583,7 @@ const AudioEngine = {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.getMasterGain(ctx));
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(i % 2 === 0 ? 800 : 600, ctx.currentTime + i * 0.1);
         gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.1);
@@ -317,14 +605,17 @@ const AudioEngine = {
     el.src = dataUrl;
     el.loop = !!repeat;
     el.currentTime = 0;
+    el.volume = 1;
     el.play().catch(() => {});
     return 'custom';
   },
 
   stopCustom() {
+    if (this.volumeRampInterval) clearInterval(this.volumeRampInterval);
     if (this.customAudioEl) {
       this.customAudioEl.pause();
       this.customAudioEl.currentTime = 0;
+      this.customAudioEl.volume = 1;
     }
   },
 
@@ -340,6 +631,7 @@ const AudioEngine = {
   },
 
   playNotificationSound() {
+    if (state.settings.soundEnabled === false) return;
     this.playChime(false);
   },
 
@@ -415,6 +707,7 @@ const NotificationManager = {
   },
 
   showViaServiceWorker(title, body, tag) {
+    logNotificationHistory(title, body);
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({
         type: 'SHOW_NOTIFICATION',
@@ -425,6 +718,13 @@ const NotificationManager = {
     }
   }
 };
+
+function logNotificationHistory(title, body) {
+  state.notificationHistory = state.notificationHistory || [];
+  state.notificationHistory.unshift({ title, body, timestamp: Date.now() });
+  if (state.notificationHistory.length > 50) state.notificationHistory.length = 50;
+  saveState();
+}
 
 // =============================================
 // PIN LOCK
@@ -455,7 +755,7 @@ const PinLock = {
       if (errEl) errEl.classList.add('hidden');
       const input = document.getElementById('pin-input');
       if (input) input.value = '';
-      startAppAfterUnlock();
+      proceedToApp();
       return true;
     }
     const errEl = document.getElementById('pin-error');
@@ -466,6 +766,34 @@ const PinLock = {
     return false;
   }
 };
+
+// =============================================
+// FIRST-TIME NAME SETUP
+// =============================================
+
+function proceedToApp() {
+  if (!state.settings.setupComplete) {
+    showNameSetupScreen();
+  } else {
+    startAppAfterUnlock();
+  }
+}
+
+function showNameSetupScreen() {
+  document.getElementById('splash-screen')?.classList.add('hidden');
+  document.getElementById('name-setup-overlay')?.classList.remove('hidden');
+  setTimeout(() => document.getElementById('name-setup-input')?.focus(), 300);
+}
+
+function completeNameSetup() {
+  const input = document.getElementById('name-setup-input');
+  const name = (input?.value || '').trim().slice(0, 24);
+  state.settings.userName = name;
+  state.settings.setupComplete = true;
+  saveState();
+  document.getElementById('name-setup-overlay')?.classList.add('hidden');
+  startAppAfterUnlock();
+}
 
 // =============================================
 // ALARM SYSTEM
@@ -534,6 +862,8 @@ const AlarmSystem = {
   },
 
   ring(alarm) {
+    currentRingingAlarm = alarm;
+    alarmSnoozeCount = 0;
     const modal = document.getElementById('alarm-ring-modal');
     const labelEl = document.getElementById('ring-label');
     const timeEl = document.getElementById('ring-time');
@@ -542,9 +872,13 @@ const AlarmSystem = {
       timeEl.textContent = formatTime12(alarm.time);
       modal.classList.remove('hidden');
     }
+    hideDismissChallenge();
+    updateSnoozeButtonState();
 
     if (activeAlarmInterval) AudioEngine.stopInterval(activeAlarmInterval);
     activeAlarmInterval = AudioEngine.playSound(alarm.sound || 'bell', true, alarm.customSound || null);
+
+    if (state.settings.volumeRamp) AudioEngine.startVolumeRamp(25);
 
     if (alarm.vibrate !== false) {
       VibrationEngine.alarmVibrate();
@@ -585,11 +919,34 @@ const AlarmSystem = {
       AudioEngine.stopInterval(activeAlarmInterval);
       activeAlarmInterval = null;
     }
+    AudioEngine.resetVolumeRamp();
     VibrationEngine.stopVibrate();
     document.getElementById('alarm-ring-modal')?.classList.add('hidden');
+    hideDismissChallenge();
+    currentRingingAlarm = null;
+  },
+
+  attemptStop() {
+    const challenge = state.settings.dismissChallenge;
+    if (challenge === 'math') {
+      showMathChallenge();
+      return;
+    }
+    if (challenge === 'shake') {
+      showShakeChallenge();
+      return;
+    }
+    this.stopRinging();
   },
 
   snooze() {
+    const max = state.settings.maxSnoozes || 0;
+    if (max > 0 && alarmSnoozeCount >= max) {
+      showToast('⚠️', `Snooze limit reached (${max}) — solve the challenge to stop.`);
+      this.attemptStop();
+      return;
+    }
+    alarmSnoozeCount++;
     this.stopRinging();
     const mins = state.settings.snoozeMinutes || 5;
     const snoozeTime = new Date(Date.now() + mins * 60 * 1000);
@@ -598,6 +955,125 @@ const AlarmSystem = {
     showToast('😴', `Snoozed! Will ring again at ${h}:${m}`);
   }
 };
+
+let currentRingingAlarm = null;
+
+// =============================================
+// ALARM DISMISS CHALLENGE
+// =============================================
+
+function updateSnoozeButtonState() {
+  const btn = document.getElementById('snooze-btn');
+  const max = state.settings.maxSnoozes || 0;
+  if (btn) {
+    btn.disabled = max > 0 && alarmSnoozeCount >= max;
+    btn.textContent = max > 0 ? `😴 Snooze (${Math.max(0, max - alarmSnoozeCount)} left)` : '😴 Snooze';
+  }
+}
+
+function showMathChallenge() {
+  const a = Math.floor(Math.random() * 20) + 5;
+  const b = Math.floor(Math.random() * 15) + 3;
+  const ops = ['+', '-', '×'];
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  let answer;
+  if (op === '+') answer = a + b;
+  else if (op === '-') answer = a - b;
+  else answer = a * b;
+  activeChallengeAnswer = answer;
+
+  const box = document.getElementById('dismiss-challenge-box');
+  const question = document.getElementById('challenge-question');
+  if (question) question.textContent = `${a} ${op} ${b} = ?`;
+  const input = document.getElementById('challenge-answer-input');
+  if (input) { input.value = ''; }
+  box?.classList.remove('hidden');
+  document.getElementById('shake-challenge-box')?.classList.add('hidden');
+  setTimeout(() => input?.focus(), 200);
+}
+
+function checkMathChallengeAnswer() {
+  const input = document.getElementById('challenge-answer-input');
+  if (!input) return;
+  if (parseInt(input.value, 10) === activeChallengeAnswer) {
+    hideDismissChallenge();
+    AlarmSystem.stopRinging();
+  } else {
+    showToast('❌', 'Wrong answer, try again!');
+    VibrationEngine.vibrate([100, 50, 100]);
+    input.value = '';
+    input.focus();
+  }
+}
+
+let shakeCount = 0;
+let shakeHandlerRef = null;
+
+function showShakeChallenge() {
+  shakeCount = 0;
+  document.getElementById('dismiss-challenge-box')?.classList.add('hidden');
+  const box = document.getElementById('shake-challenge-box');
+  box?.classList.remove('hidden');
+  updateShakeProgress();
+
+  const startListening = () => {
+    if (shakeHandlerRef) window.removeEventListener('devicemotion', shakeHandlerRef);
+    let lastShakeTime = 0;
+    shakeHandlerRef = (e) => {
+      const acc = e.accelerationIncludingGravity;
+      if (!acc) return;
+      const magnitude = Math.abs(acc.x || 0) + Math.abs(acc.y || 0) + Math.abs(acc.z || 0);
+      const now = Date.now();
+      if (magnitude > 28 && now - lastShakeTime > 400) {
+        lastShakeTime = now;
+        shakeCount++;
+        updateShakeProgress();
+        if (shakeCount >= 10) {
+          window.removeEventListener('devicemotion', shakeHandlerRef);
+          hideDismissChallenge();
+          AlarmSystem.stopRinging();
+        }
+      }
+    };
+    window.addEventListener('devicemotion', shakeHandlerRef);
+  };
+
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    DeviceMotionEvent.requestPermission().then(result => {
+      if (result === 'granted') startListening();
+      else showToast('❌', 'Motion permission denied — use the tap button instead');
+    }).catch(() => {});
+  } else if ('DeviceMotionEvent' in window) {
+    startListening();
+  } else {
+    document.getElementById('shake-fallback-note')?.classList.remove('hidden');
+  }
+}
+
+function updateShakeProgress() {
+  const label = document.getElementById('shake-progress-label');
+  if (label) label.textContent = `${shakeCount} / 10 shakes`;
+  const fill = document.getElementById('shake-progress-fill');
+  if (fill) fill.style.width = `${Math.min(100, (shakeCount / 10) * 100)}%`;
+}
+
+function tapAsShake() {
+  shakeCount++;
+  updateShakeProgress();
+  if (shakeCount >= 10) {
+    hideDismissChallenge();
+    AlarmSystem.stopRinging();
+  }
+}
+
+function hideDismissChallenge() {
+  document.getElementById('dismiss-challenge-box')?.classList.add('hidden');
+  document.getElementById('shake-challenge-box')?.classList.add('hidden');
+  document.getElementById('shake-fallback-note')?.classList.add('hidden');
+  if (shakeHandlerRef) { window.removeEventListener('devicemotion', shakeHandlerRef); shakeHandlerRef = null; }
+  shakeCount = 0;
+  activeChallengeAnswer = null;
+}
 
 // =============================================
 // LOCATION-BASED REMINDERS (foreground only)
@@ -942,7 +1418,9 @@ function renderTasks(filter = 'all') {
   tasks.forEach(task => {
     const card = document.createElement('div');
     const isSelected = selectedTaskIds.has(task.id);
-    card.className = `task-card priority-${task.priority} ${task.done ? 'completed' : ''} ${bulkMode ? 'bulk-mode' : ''} ${isSelected ? 'selected' : ''}`;
+    const depTask = task.dependsOn ? state.tasks.find(t => t.id === task.dependsOn) : null;
+    const isBlocked = depTask && !depTask.done;
+    card.className = `task-card priority-${task.priority} ${task.done ? 'completed' : ''} ${bulkMode ? 'bulk-mode' : ''} ${isSelected ? 'selected' : ''} ${isBlocked ? 'blocked' : ''}`;
     card.dataset.id = task.id;
     if (dragEnabled && !bulkMode) card.draggable = true;
 
@@ -950,6 +1428,9 @@ function renderTasks(filter = 'all') {
     const subtasks = task.subtasks || [];
     const subDone = subtasks.filter(s => s.done).length;
     const tags = task.tags || [];
+    const attachments = task.attachments || [];
+    const timerRunning = !!pomodoroTimers[task.id];
+    const timeSpent = task.timeSpentSeconds || 0;
 
     const subtasksHtml = subtasks.length > 0 ? `
       <div class="task-subtasks">
@@ -968,26 +1449,50 @@ function renderTasks(filter = 'all') {
       ? `<div class="task-tags">${tags.map(tag => `<span class="tag-chip">#${escapeHtml(tag)}</span>`).join('')}</div>`
       : '';
 
+    const attachmentsHtml = attachments.length > 0 ? `
+      <div class="task-attachments">
+        ${attachments.map(a => `
+          <button class="attachment-chip open-attachment" data-file-id="${a.id}" title="${escapeHtml(a.name)}">
+            ${a.type.startsWith('image/') ? '🖼️' : '📎'} ${escapeHtml(a.name.length > 16 ? a.name.slice(0, 14) + '…' : a.name)}
+          </button>
+        `).join('')}
+      </div>` : '';
+
+    const pomodoroHtml = `
+      <div class="task-pomodoro">
+        <button class="pomodoro-btn ${timerRunning ? 'running' : ''}" data-id="${task.id}" title="${timerRunning ? 'Stop timer' : 'Start timer'}">
+          ${timerRunning ? '⏸️' : '▶️'}
+        </button>
+        <span class="pomodoro-time" data-id="${task.id}">${formatDuration(timeSpent)}</span>
+      </div>`;
+
     card.innerHTML = `
-      ${dragEnabled && !bulkMode ? '<span class="drag-handle" title="Drag to reorder">⠿</span>' : ''}
-      <div class="task-checkbox ${task.done ? 'checked' : ''} ${isSelected ? 'is-selected' : ''}" data-id="${task.id}" role="button" aria-label="Toggle task"></div>
-      <div class="task-body">
-        <div class="task-title">${escapeHtml(task.title)}</div>
-        ${task.desc ? `<div class="task-desc">${escapeHtml(task.desc)}</div>` : ''}
-        <div class="task-meta">
-          <span class="task-badge badge-${task.priority}">${task.priority === 'high' ? '🔴' : task.priority === 'medium' ? '🟡' : '🟢'} ${capitalize(task.priority)}</span>
-          ${task.category ? `<span class="task-badge badge-category">${catEmoji[task.category] || '📌'} ${capitalize(task.category)}</span>` : ''}
-          ${task.date ? `<span class="task-badge ${overdue ? 'badge-overdue' : 'badge-date'}">${overdue ? '⚠️ Overdue' : '📅'} ${formatDate(task.date)}</span>` : ''}
-          ${task.time ? `<span class="task-badge badge-date">⏰ ${formatTime12(task.time)}</span>` : ''}
-          ${task.recurrence && task.recurrence !== 'none' ? `<span class="task-badge badge-category">${recurIcon[task.recurrence]}</span>` : ''}
-          ${task.link ? `<a class="task-badge badge-link" href="${escapeHtml(task.link)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">🔗 Link</a>` : ''}
+      <div class="swipe-bg swipe-bg-complete">✅ Complete</div>
+      <div class="swipe-bg swipe-bg-delete">🗑️ Delete</div>
+      <div class="task-card-inner">
+        ${dragEnabled && !bulkMode ? '<span class="drag-handle" title="Drag to reorder">⠿</span>' : ''}
+        <div class="task-checkbox ${task.done ? 'checked' : ''} ${isSelected ? 'is-selected' : ''}" data-id="${task.id}" role="button" aria-label="Toggle task"></div>
+        <div class="task-body">
+          <div class="task-title">${isBlocked ? '🔒 ' : ''}${escapeHtml(task.title)}</div>
+          ${task.desc ? `<div class="task-desc">${escapeHtml(task.desc)}</div>` : ''}
+          ${isBlocked ? `<div class="task-blocked-note">Waiting on: ${escapeHtml(depTask.title)}</div>` : ''}
+          <div class="task-meta">
+            <span class="task-badge badge-${task.priority}">${task.priority === 'high' ? '🔴' : task.priority === 'medium' ? '🟡' : '🟢'} ${capitalize(task.priority)}</span>
+            ${task.category ? `<span class="task-badge badge-category">${catEmoji[task.category] || '📌'} ${capitalize(task.category)}</span>` : ''}
+            ${task.date ? `<span class="task-badge ${overdue ? 'badge-overdue' : 'badge-date'}">${overdue ? '⚠️ Overdue' : '📅'} ${formatDate(task.date)}</span>` : ''}
+            ${task.time ? `<span class="task-badge badge-date">⏰ ${formatTime12(task.time)}</span>` : ''}
+            ${task.recurrence && task.recurrence !== 'none' ? `<span class="task-badge badge-category">${recurIcon[task.recurrence]}</span>` : ''}
+            ${task.link ? `<a class="task-badge badge-link" href="${escapeHtml(task.link)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">🔗 Link</a>` : ''}
+          </div>
+          ${tagsHtml}
+          ${attachmentsHtml}
+          ${subtasksHtml}
+          ${pomodoroHtml}
         </div>
-        ${tagsHtml}
-        ${subtasksHtml}
-      </div>
-      <div class="task-actions">
-        <button class="task-action-btn edit-task" data-id="${task.id}" title="Edit">✏️</button>
-        <button class="task-action-btn delete delete-task" data-id="${task.id}" title="Delete">🗑️</button>
+        <div class="task-actions">
+          <button class="task-action-btn edit-task" data-id="${task.id}" title="Edit">✏️</button>
+          <button class="task-action-btn delete delete-task" data-id="${task.id}" title="Delete">🗑️</button>
+        </div>
       </div>
     `;
     list.appendChild(card);
@@ -999,6 +1504,8 @@ function openTaskModal(taskId = null) {
   const modal = document.getElementById('task-modal');
   const title = document.getElementById('task-modal-title');
   const today = getTodayDateString();
+
+  populateDependencySelect(taskId);
 
   if (taskId) {
     const task = state.tasks.find(t => t.id === taskId);
@@ -1014,7 +1521,12 @@ function openTaskModal(taskId = null) {
     document.getElementById('task-tags').value = (task.tags || []).join(', ');
     document.getElementById('task-link').value = task.link || '';
     document.getElementById('task-recurrence').value = task.recurrence || 'none';
+    document.getElementById('task-depends-on').value = task.dependsOn || '';
+    document.getElementById('task-recur-end-type').value = task.recurrenceEndType || 'never';
+    document.getElementById('task-recur-end-date').value = task.recurrenceEndDate || '';
+    document.getElementById('task-recur-end-count').value = task.recurrenceEndCount || 5;
     modalSubtasks = (task.subtasks || []).map(s => ({ ...s }));
+    modalAttachments = (task.attachments || []).map(a => ({ ...a }));
   } else {
     title.textContent = '📋 Add New Task';
     document.getElementById('task-title').value = '';
@@ -1027,12 +1539,36 @@ function openTaskModal(taskId = null) {
     document.getElementById('task-tags').value = '';
     document.getElementById('task-link').value = '';
     document.getElementById('task-recurrence').value = 'none';
+    document.getElementById('task-depends-on').value = '';
+    document.getElementById('task-recur-end-type').value = 'never';
+    document.getElementById('task-recur-end-date').value = '';
+    document.getElementById('task-recur-end-count').value = 5;
     modalSubtasks = [];
+    modalAttachments = [];
   }
 
+  toggleRecurrenceEndVisibility();
   renderSubtaskEditor();
+  renderAttachmentEditor();
   modal.classList.remove('hidden');
   setTimeout(() => document.getElementById('task-title').focus(), 300);
+}
+
+function populateDependencySelect(excludeId) {
+  const select = document.getElementById('task-depends-on');
+  if (!select) return;
+  const options = state.tasks.filter(t => t.id !== excludeId && !t.done);
+  select.innerHTML = '<option value="">None</option>' +
+    options.map(t => `<option value="${t.id}">${escapeHtml(t.title)}</option>`).join('');
+}
+
+function toggleRecurrenceEndVisibility() {
+  const recurrence = document.getElementById('task-recurrence').value;
+  const endWrap = document.getElementById('recurrence-end-wrap');
+  endWrap?.classList.toggle('hidden', recurrence === 'none');
+  const endType = document.getElementById('task-recur-end-type').value;
+  document.getElementById('recur-end-date-field')?.classList.toggle('hidden', endType !== 'date');
+  document.getElementById('recur-end-count-field')?.classList.toggle('hidden', endType !== 'count');
 }
 
 function renderSubtaskEditor() {
@@ -1056,6 +1592,48 @@ function addSubtaskRow() {
   renderSubtaskEditor();
 }
 
+function renderAttachmentEditor() {
+  const container = document.getElementById('attachment-editor-list');
+  if (!container) return;
+  if (modalAttachments.length === 0) {
+    container.innerHTML = '<p class="field-hint">No files attached yet.</p>';
+    return;
+  }
+  container.innerHTML = modalAttachments.map(a => `
+    <div class="attachment-edit-row" data-file-id="${a.id}">
+      <span>${a.type.startsWith('image/') ? '🖼️' : '📎'}</span>
+      <span class="attachment-edit-name">${escapeHtml(a.name)}</span>
+      <span class="attachment-edit-size">${formatFileSize(a.size)}</span>
+      <button class="attachment-edit-remove" data-file-id="${a.id}" title="Remove">✕</button>
+    </div>
+  `).join('');
+}
+
+async function handleAttachmentUpload(files) {
+  if (!files || files.length === 0) return;
+  for (const file of Array.from(files)) {
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('⚠️', `${file.name} is too large (max 8 MB)`);
+      continue;
+    }
+    const id = generateId();
+    try {
+      await AttachmentDB.save(id, file.name, file.type, file);
+      modalAttachments.push({ id, name: file.name, type: file.type, size: file.size });
+    } catch (e) {
+      console.warn('Attachment save error:', e);
+      showToast('❌', 'Could not save attachment');
+    }
+  }
+  renderAttachmentEditor();
+}
+
+function removeModalAttachment(id) {
+  modalAttachments = modalAttachments.filter(a => a.id !== id);
+  AttachmentDB.delete(id).catch(() => {});
+  renderAttachmentEditor();
+}
+
 function saveTask() {
   const title = document.getElementById('task-title').value.trim();
   if (!title) { showToast('⚠️', 'Task title is required!'); return; }
@@ -1074,7 +1652,12 @@ function saveTask() {
     tags,
     link: document.getElementById('task-link').value.trim(),
     recurrence: document.getElementById('task-recurrence').value,
+    recurrenceEndType: document.getElementById('task-recur-end-type').value,
+    recurrenceEndDate: document.getElementById('task-recur-end-date').value,
+    recurrenceEndCount: parseInt(document.getElementById('task-recur-end-count').value, 10) || 5,
+    dependsOn: document.getElementById('task-depends-on').value || null,
     subtasks: modalSubtasks.map(s => ({ ...s })),
+    attachments: modalAttachments.map(a => ({ ...a })),
     done: false,
     createdAt: Date.now()
   };
@@ -1106,40 +1689,73 @@ function saveTask() {
 function toggleTask(id) {
   const task = state.tasks.find(t => t.id === id);
   if (!task) return;
+
+  if (!task.done && task.dependsOn) {
+    const depTask = state.tasks.find(t => t.id === task.dependsOn);
+    if (depTask && !depTask.done) {
+      showToast('🔒', `Complete "${depTask.title}" first`);
+      return;
+    }
+  }
+
+  if (pomodoroTimers[id]) stopPomodoro(id);
+
   task.done = !task.done;
   task.completedAt = task.done ? Date.now() : null;
 
   if (task.done && task.recurrence && task.recurrence !== 'none' && task.date) {
-    let nextDate = task.date;
-    if (task.recurrence === 'daily') nextDate = addDaysToDateString(task.date, 1);
-    else if (task.recurrence === 'weekly') nextDate = addDaysToDateString(task.date, 7);
-    else if (task.recurrence === 'weekdays') {
-      nextDate = addDaysToDateString(task.date, 1);
-      let dow = new Date(nextDate + 'T00:00:00').getDay();
-      while (dow === 0 || dow === 6) {
-        nextDate = addDaysToDateString(nextDate, 1);
-        dow = new Date(nextDate + 'T00:00:00').getDay();
+    task.occurrenceCount = (task.occurrenceCount || 0) + 1;
+
+    let createNext = true;
+    if (task.recurrenceEndType === 'count' && task.occurrenceCount >= (task.recurrenceEndCount || 1)) {
+      createNext = false;
+    }
+    if (task.recurrenceEndType === 'date' && task.recurrenceEndDate && task.date >= task.recurrenceEndDate) {
+      createNext = false;
+    }
+
+    if (createNext) {
+      let nextDate = task.date;
+      if (task.recurrence === 'daily') nextDate = addDaysToDateString(task.date, 1);
+      else if (task.recurrence === 'weekly') nextDate = addDaysToDateString(task.date, 7);
+      else if (task.recurrence === 'weekdays') {
+        nextDate = addDaysToDateString(task.date, 1);
+        let dow = new Date(nextDate + 'T00:00:00').getDay();
+        while (dow === 0 || dow === 6) {
+          nextDate = addDaysToDateString(nextDate, 1);
+          dow = new Date(nextDate + 'T00:00:00').getDay();
+        }
+      }
+
+      if (task.recurrenceEndType === 'date' && task.recurrenceEndDate && nextDate > task.recurrenceEndDate) {
+        createNext = false;
+      }
+
+      if (createNext) {
+        const clone = {
+          ...task,
+          id: generateId(),
+          date: nextDate,
+          done: false,
+          completedAt: null,
+          reminderFired: null,
+          createdAt: Date.now(),
+          subtasks: (task.subtasks || []).map(s => ({ ...s, done: false })),
+          attachments: [],
+          timeSpentSeconds: 0,
+          order: state.tasks.length
+        };
+        state.tasks.push(clone);
       }
     }
-    const clone = {
-      ...task,
-      id: generateId(),
-      date: nextDate,
-      done: false,
-      completedAt: null,
-      reminderFired: null,
-      createdAt: Date.now(),
-      subtasks: (task.subtasks || []).map(s => ({ ...s, done: false })),
-      order: state.tasks.length
-    };
-    state.tasks.push(clone);
   }
 
   saveState();
   if (task.done) {
-    AudioEngine.playChime(false);
+    if (state.settings.soundEnabled !== false) AudioEngine.playChime(false);
     VibrationEngine.successVibrate();
     showToast('🎉', 'Task complete! Well done!');
+    checkAndAwardBadges();
   }
   renderTasks(getCurrentFilter());
   updateStats();
@@ -1153,6 +1769,46 @@ function toggleSubtaskDone(taskId, subId) {
   if (!sub) return;
   sub.done = !sub.done;
   saveState();
+  renderTasks(getCurrentFilter());
+}
+
+// =============================================
+// POMODORO / TIME TRACKER
+// =============================================
+
+function togglePomodoro(id) {
+  if (pomodoroTimers[id]) stopPomodoro(id);
+  else startPomodoro(id);
+}
+
+function startPomodoro(id) {
+  // Only one timer runs at a time to keep things simple and accurate
+  Object.keys(pomodoroTimers).forEach(otherId => stopPomodoro(otherId));
+
+  const startedAt = Date.now();
+  const intervalId = setInterval(() => {
+    const btn = document.querySelector(`.pomodoro-time[data-id="${id}"]`);
+    const task = state.tasks.find(t => t.id === id);
+    if (btn && task) {
+      const liveSeconds = (task.timeSpentSeconds || 0) + Math.floor((Date.now() - startedAt) / 1000);
+      btn.textContent = formatDuration(liveSeconds);
+    }
+  }, 1000);
+  pomodoroTimers[id] = { intervalId, startedAt };
+  renderTasks(getCurrentFilter());
+}
+
+function stopPomodoro(id) {
+  const timer = pomodoroTimers[id];
+  if (!timer) return;
+  clearInterval(timer.intervalId);
+  const elapsed = Math.floor((Date.now() - timer.startedAt) / 1000);
+  const task = state.tasks.find(t => t.id === id);
+  if (task) {
+    task.timeSpentSeconds = (task.timeSpentSeconds || 0) + elapsed;
+    saveState();
+  }
+  delete pomodoroTimers[id];
   renderTasks(getCurrentFilter());
 }
 
@@ -1172,6 +1828,158 @@ function deleteTask(id) {
 function getCurrentFilter() {
   const activeChip = document.querySelector('.chip.active');
   return activeChip ? activeChip.dataset.filter : 'all';
+}
+
+// =============================================
+// TASK TEMPLATES
+// =============================================
+
+function saveCurrentAsTemplate() {
+  const titleInput = document.getElementById('task-title');
+  const title = titleInput?.value.trim();
+  if (!title) { showToast('⚠️', 'Add a title before saving as a template'); return; }
+
+  const tagsRaw = document.getElementById('task-tags').value.trim();
+  const tags = tagsRaw ? tagsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
+
+  const template = {
+    id: generateId(),
+    name: title,
+    title,
+    desc: document.getElementById('task-desc').value.trim(),
+    priority: document.getElementById('task-priority').value,
+    category: document.getElementById('task-category').value,
+    tags,
+    recurrence: document.getElementById('task-recurrence').value,
+    subtasks: modalSubtasks.map(s => ({ ...s, done: false }))
+  };
+  state.taskTemplates.push(template);
+  saveState();
+  renderTemplateChips();
+  showToast('📑', 'Saved as template!');
+}
+
+function renderTemplateChips() {
+  const container = document.getElementById('template-chip-list');
+  if (!container) return;
+  if (state.taskTemplates.length === 0) {
+    container.innerHTML = '<p class="field-hint">No templates yet — fill the form and tap "Save as Template".</p>';
+    return;
+  }
+  container.innerHTML = state.taskTemplates.map(tpl => `
+    <div class="template-chip">
+      <button class="template-chip-apply" data-id="${tpl.id}">📑 ${escapeHtml(tpl.name)}</button>
+      <button class="template-chip-remove" data-id="${tpl.id}" title="Delete template">✕</button>
+    </div>
+  `).join('');
+}
+
+function applyTemplate(id) {
+  const tpl = state.taskTemplates.find(t => t.id === id);
+  if (!tpl) return;
+  document.getElementById('task-title').value = tpl.title || '';
+  document.getElementById('task-desc').value = tpl.desc || '';
+  document.getElementById('task-priority').value = tpl.priority || 'medium';
+  document.getElementById('task-category').value = tpl.category || 'personal';
+  document.getElementById('task-tags').value = (tpl.tags || []).join(', ');
+  document.getElementById('task-recurrence').value = tpl.recurrence || 'none';
+  modalSubtasks = (tpl.subtasks || []).map(s => ({ id: generateId(), text: s.text, done: false }));
+  renderSubtaskEditor();
+  toggleRecurrenceEndVisibility();
+  showToast('📑', `Template "${tpl.name}" applied`);
+}
+
+function deleteTemplate(id) {
+  state.taskTemplates = state.taskTemplates.filter(t => t.id !== id);
+  saveState();
+  renderTemplateChips();
+}
+
+// =============================================
+// VOICE INPUT
+// =============================================
+
+const VoiceInput = {
+  recognition: null,
+  isSupported() {
+    return 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+  },
+  start(targetInputId, onDone) {
+    if (!this.isSupported()) {
+      showToast('❌', 'Voice input is not supported in this browser');
+      return;
+    }
+    const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    this.recognition = new SpeechRecognitionCtor();
+    this.recognition.lang = state.settings.language === 'hi' ? 'hi-IN' : 'en-IN';
+    this.recognition.interimResults = false;
+    this.recognition.maxAlternatives = 1;
+
+    const btn = document.getElementById('voice-input-btn');
+    btn?.classList.add('listening');
+    showToast('🎙️', 'Listening...', 2000);
+
+    this.recognition.onresult = (event) => {
+      const text = event.results[0][0].transcript;
+      const input = document.getElementById(targetInputId);
+      if (input) input.value = text;
+      if (onDone) onDone(text);
+    };
+    this.recognition.onerror = () => {
+      showToast('❌', 'Could not hear you — try again');
+    };
+    this.recognition.onend = () => {
+      btn?.classList.remove('listening');
+    };
+    try { this.recognition.start(); } catch (e) { /* already started */ }
+  }
+};
+
+// =============================================
+// BADGES / ACHIEVEMENTS
+// =============================================
+
+const BADGE_DEFINITIONS = [
+  { id: 'first_task', icon: '🌱', name: 'First Step', desc: 'Complete your first task', check: () => state.tasks.filter(t => t.done).length >= 1 },
+  { id: 'ten_tasks', icon: '⭐', name: 'Getting Started', desc: 'Complete 10 tasks', check: () => state.tasks.filter(t => t.done).length >= 10 },
+  { id: 'fifty_tasks', icon: '🏆', name: 'Task Master', desc: 'Complete 50 tasks', check: () => state.tasks.filter(t => t.done).length >= 50 },
+  { id: 'hundred_tasks', icon: '👑', name: 'Centurion', desc: 'Complete 100 tasks', check: () => state.tasks.filter(t => t.done).length >= 100 },
+  { id: 'streak_3', icon: '🔥', name: 'On a Roll', desc: '3-day streak', check: () => getCurrentStreak() >= 3 },
+  { id: 'streak_7', icon: '🔥', name: 'Week Warrior', desc: '7-day streak', check: () => getCurrentStreak() >= 7 },
+  { id: 'streak_30', icon: '💎', name: 'Unstoppable', desc: '30-day streak', check: () => getCurrentStreak() >= 30 },
+  { id: 'organizer', icon: '🗂️', name: 'Organizer', desc: 'Use tags on 5 tasks', check: () => state.tasks.filter(t => (t.tags || []).length > 0).length >= 5 },
+  { id: 'planner', icon: '📅', name: 'Planner', desc: 'Add 5 alarms', check: () => state.alarms.length >= 5 },
+  { id: 'checklist_pro', icon: '☑️', name: 'Checklist Pro', desc: 'Complete a task with 5+ subtasks', check: () => state.tasks.some(t => t.done && (t.subtasks || []).length >= 5) }
+];
+
+function checkAndAwardBadges() {
+  const earnedIds = new Set(state.badges.map(b => b.id));
+  let newlyEarned = null;
+  BADGE_DEFINITIONS.forEach(def => {
+    if (!earnedIds.has(def.id) && def.check()) {
+      state.badges.push({ id: def.id, earnedAt: Date.now() });
+      newlyEarned = def;
+    }
+  });
+  if (newlyEarned) {
+    saveState();
+    setTimeout(() => {
+      showToast(newlyEarned.icon, `Achievement unlocked: ${newlyEarned.name}!`, 4500);
+      VibrationEngine.successVibrate();
+    }, 900);
+  }
+}
+
+function renderBadges() {
+  const container = document.getElementById('badges-grid');
+  if (!container) return;
+  const earnedIds = new Set(state.badges.map(b => b.id));
+  container.innerHTML = BADGE_DEFINITIONS.map(def => `
+    <div class="badge-card ${earnedIds.has(def.id) ? 'earned' : 'locked'}" title="${escapeHtml(def.desc)}">
+      <span class="badge-icon">${earnedIds.has(def.id) ? def.icon : '🔒'}</span>
+      <span class="badge-name">${escapeHtml(def.name)}</span>
+    </div>
+  `).join('');
 }
 
 // =============================================
@@ -1272,6 +2080,54 @@ function handleTaskDrop(e, targetId) {
 function handleTaskDragEnd() {
   document.querySelectorAll('.task-card').forEach(c => c.classList.remove('drag-over', 'dragging'));
   draggedTaskId = null;
+}
+
+// =============================================
+// SWIPE GESTURES (mobile: swipe-right = complete, swipe-left = delete)
+// =============================================
+
+const SWIPE_THRESHOLD = 90;
+
+function handleSwipeStart(e, card) {
+  if (bulkMode || card.classList.contains('blocked')) return;
+  swipeStartX = e.touches[0].clientX;
+  swipeCurrentCard = card;
+  const inner = card.querySelector('.task-card-inner');
+  if (inner) inner.style.transition = 'none';
+}
+
+function handleSwipeMove(e) {
+  if (!swipeCurrentCard) return;
+  const dx = e.touches[0].clientX - swipeStartX;
+  const inner = swipeCurrentCard.querySelector('.task-card-inner');
+  if (!inner) return;
+  const clamped = Math.max(-140, Math.min(140, dx));
+  inner.style.transform = `translateX(${clamped}px)`;
+  swipeCurrentCard.classList.toggle('swiping-right', clamped > 20);
+  swipeCurrentCard.classList.toggle('swiping-left', clamped < -20);
+}
+
+function handleSwipeEnd() {
+  if (!swipeCurrentCard) return;
+  const inner = swipeCurrentCard.querySelector('.task-card-inner');
+  const card = swipeCurrentCard;
+  const transform = inner ? inner.style.transform : '';
+  const match = transform.match(/-?\d+(\.\d+)?/);
+  const dx = match ? parseFloat(match[0]) : 0;
+
+  if (inner) {
+    inner.style.transition = 'transform 0.25s ease';
+    inner.style.transform = 'translateX(0)';
+  }
+  card.classList.remove('swiping-right', 'swiping-left');
+
+  if (dx > SWIPE_THRESHOLD) {
+    toggleTask(card.dataset.id);
+  } else if (dx < -SWIPE_THRESHOLD) {
+    deleteTask(card.dataset.id);
+  }
+
+  swipeCurrentCard = null;
 }
 
 // =============================================
@@ -1880,6 +2736,9 @@ function renderInsights() {
     `).join('');
   }
 
+  renderWeekComparison();
+  renderActivityHeatmap();
+
   const categories = getCategoryBreakdown();
   const catList = document.getElementById('category-breakdown');
   if (catList) {
@@ -1897,6 +2756,72 @@ function renderInsights() {
       `).join('');
     }
   }
+
+  renderBadges();
+}
+
+function countCompletionsInRange(startDate, endDate) {
+  return state.tasks.filter(t => {
+    if (!t.done || !t.completedAt) return false;
+    const d = dateStringFromDate(new Date(t.completedAt));
+    return d >= startDate && d <= endDate;
+  }).length;
+}
+
+function renderWeekComparison() {
+  const el = document.getElementById('week-comparison');
+  if (!el) return;
+  const today = new Date();
+  const thisWeekStart = new Date(today);
+  thisWeekStart.setDate(today.getDate() - today.getDay());
+  const lastWeekStart = new Date(thisWeekStart);
+  lastWeekStart.setDate(thisWeekStart.getDate() - 7);
+  const lastWeekEnd = new Date(thisWeekStart);
+  lastWeekEnd.setDate(thisWeekStart.getDate() - 1);
+
+  const thisWeekCount = countCompletionsInRange(dateStringFromDate(thisWeekStart), dateStringFromDate(today));
+  const lastWeekCount = countCompletionsInRange(dateStringFromDate(lastWeekStart), dateStringFromDate(lastWeekEnd));
+  const diff = thisWeekCount - lastWeekCount;
+  const diffLabel = diff === 0 ? 'Same as last week' : diff > 0 ? `▲ ${diff} more than last week` : `▼ ${Math.abs(diff)} fewer than last week`;
+  const diffClass = diff > 0 ? 'positive' : diff < 0 ? 'negative' : 'neutral';
+
+  el.innerHTML = `
+    <div class="week-compare-col"><span class="week-compare-num">${lastWeekCount}</span><span class="week-compare-label">Last Week</span></div>
+    <div class="week-compare-arrow">→</div>
+    <div class="week-compare-col"><span class="week-compare-num">${thisWeekCount}</span><span class="week-compare-label">This Week</span></div>
+    <div class="week-compare-diff ${diffClass}">${diffLabel}</div>
+  `;
+}
+
+function renderActivityHeatmap() {
+  const container = document.getElementById('activity-heatmap');
+  if (!container) return;
+
+  const days = 182; // ~26 weeks, fits nicely on mobile
+  const today = new Date();
+  const counts = {};
+  state.tasks.forEach(t => {
+    if (t.done && t.completedAt) {
+      const key = dateStringFromDate(new Date(t.completedAt));
+      counts[key] = (counts[key] || 0) + 1;
+    }
+  });
+
+  const cells = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const key = dateStringFromDate(d);
+    const count = counts[key] || 0;
+    let level = 0;
+    if (count > 0) level = 1;
+    if (count >= 3) level = 2;
+    if (count >= 5) level = 3;
+    if (count >= 8) level = 4;
+    cells.push(`<div class="heatmap-cell level-${level}" title="${formatDate(key)}: ${count} completed"></div>`);
+  }
+
+  container.innerHTML = cells.join('');
 }
 
 // =============================================
@@ -1904,13 +2829,25 @@ function renderInsights() {
 // =============================================
 
 function renderSettings() {
+  document.getElementById('settings-name-input').value = state.settings.userName || '';
+  document.getElementById('settings-sound-enabled').checked = state.settings.soundEnabled !== false;
   document.getElementById('settings-language').value = state.settings.language || 'en';
   document.getElementById('settings-accent').querySelectorAll('.accent-swatch').forEach(sw => {
     sw.classList.toggle('active', sw.dataset.color === (state.settings.accentColor || 'purple'));
   });
   document.getElementById('settings-snooze').value = state.settings.snoozeMinutes || 5;
+  document.getElementById('settings-max-snoozes').value = state.settings.maxSnoozes ?? 3;
+  document.getElementById('settings-dismiss-challenge').value = state.settings.dismissChallenge || 'none';
+  document.getElementById('settings-volume-ramp').checked = state.settings.volumeRamp || false;
   document.getElementById('settings-pin-toggle').checked = state.settings.pinEnabled || false;
   document.getElementById('pin-setup-fields')?.classList.toggle('hidden', !state.settings.pinEnabled);
+  document.getElementById('settings-font-size').value = state.settings.fontSize || 'medium';
+  document.getElementById('settings-high-contrast').checked = state.settings.highContrast || false;
+  document.getElementById('settings-daily-goal').value = state.settings.dailyGoal || 0;
+  document.getElementById('settings-weekly-goal').value = state.settings.weeklyGoal || 0;
+  renderTemplateChips();
+  renderNotificationHistory();
+  renderStorageInfo();
 }
 
 function setLanguage(lang) {
@@ -1937,6 +2874,21 @@ function setSnoozeMinutes(mins) {
   saveState();
 }
 
+function setMaxSnoozes(val) {
+  state.settings.maxSnoozes = parseInt(val, 10) || 0;
+  saveState();
+}
+
+function setDismissChallenge(val) {
+  state.settings.dismissChallenge = val;
+  saveState();
+}
+
+function setVolumeRamp(checked) {
+  state.settings.volumeRamp = checked;
+  saveState();
+}
+
 function enablePinLock(pin) {
   state.settings.pinEnabled = true;
   state.settings.pinCode = pin;
@@ -1952,6 +2904,117 @@ function disablePinLock() {
   document.getElementById('settings-pin-toggle').checked = false;
   document.getElementById('pin-setup-fields')?.classList.add('hidden');
   showToast('🔓', 'App lock disabled');
+}
+
+// =============================================
+// NAME, SOUND TOGGLE, TUTORIAL REPLAY, STORAGE INFO
+// =============================================
+
+function saveUserName() {
+  const input = document.getElementById('settings-name-input');
+  const name = (input?.value || '').trim().slice(0, 24);
+  state.settings.userName = name;
+  saveState();
+  updateGreetingHeader();
+  showToast('✅', 'Name updated!');
+}
+
+function setSoundEnabled(enabled) {
+  state.settings.soundEnabled = enabled;
+  saveState();
+}
+
+function replayOnboarding() {
+  startOnboarding();
+}
+
+async function renderStorageInfo() {
+  const el = document.getElementById('storage-info');
+  if (!el) return;
+  try {
+    const raw = localStorage.getItem(APP_KEY) || '';
+    const kb = (new Blob([raw]).size / 1024).toFixed(1);
+    let attachmentCount = 0;
+    state.tasks.forEach(t => { attachmentCount += (t.attachments || []).length; });
+    let quota = '';
+    if (navigator.storage && navigator.storage.estimate) {
+      const est = await navigator.storage.estimate();
+      if (est.usage != null && est.quota != null) {
+        quota = ` · ${(est.usage / (1024*1024)).toFixed(1)} MB of ${(est.quota / (1024*1024)).toFixed(0)} MB used (all app data)`;
+      }
+    }
+    el.textContent = `App data: ${kb} KB · ${attachmentCount} attachment(s)${quota}`;
+  } catch (e) {
+    el.textContent = 'Storage info unavailable';
+  }
+}
+
+// =============================================
+// FONT SIZE & HIGH CONTRAST
+// =============================================
+
+function applyFontSize(size) {
+  document.documentElement.setAttribute('data-font-size', size);
+}
+
+function setFontSize(size) {
+  state.settings.fontSize = size;
+  applyFontSize(size);
+  saveState();
+}
+
+function applyHighContrast(enabled) {
+  document.documentElement.toggleAttribute('data-high-contrast', enabled);
+}
+
+function setHighContrast(enabled) {
+  state.settings.highContrast = enabled;
+  applyHighContrast(enabled);
+  saveState();
+}
+
+// =============================================
+// GOALS
+// =============================================
+
+function setDailyGoal(val) {
+  state.settings.dailyGoal = parseInt(val, 10) || 0;
+  saveState();
+}
+
+function setWeeklyGoal(val) {
+  state.settings.weeklyGoal = parseInt(val, 10) || 0;
+  saveState();
+}
+
+// =============================================
+// NOTIFICATION HISTORY
+// =============================================
+
+function renderNotificationHistory() {
+  const container = document.getElementById('notification-history-list');
+  if (!container) return;
+  const history = state.notificationHistory || [];
+  if (history.length === 0) {
+    container.innerHTML = '<p class="field-hint">No notifications yet.</p>';
+    return;
+  }
+  container.innerHTML = history.slice(0, 20).map(n => `
+    <div class="history-item">
+      <div class="history-item-top">
+        <strong>${escapeHtml(n.title)}</strong>
+        <span class="history-time">${new Date(n.timestamp).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+      </div>
+      <p>${escapeHtml(n.body)}</p>
+    </div>
+  `).join('');
+}
+
+function clearNotificationHistory() {
+  state.notificationHistory = [];
+  saveState();
+  renderNotificationHistory();
+  showToast('🗑️', 'Notification history cleared');
 }
 
 // =============================================
@@ -2077,10 +3140,152 @@ function importData(e) {
 
 function loadStateFromObject(parsed) {
   const merged = { ...defaultState, ...parsed, settings: { ...defaultState.settings, ...(parsed.settings || {}) } };
-  merged.tasks = (merged.tasks || []).map((task, i) => ({ subtasks: [], tags: [], link: '', recurrence: 'none', order: i, ...task }));
+  merged.taskTemplates = merged.taskTemplates || [];
+  merged.notificationHistory = merged.notificationHistory || [];
+  merged.badges = merged.badges || [];
+  merged.notes = merged.notes || [];
+  merged.tasks = (merged.tasks || []).map((task, i) => ({
+    subtasks: [], tags: [], link: '', recurrence: 'none', order: i,
+    dependsOn: null, timeSpentSeconds: 0, attachments: [],
+    recurrenceEndType: 'never', recurrenceEndDate: '', recurrenceEndCount: 0, occurrenceCount: 0,
+    ...task
+  }));
   merged.alarms = (merged.alarms || []).map(alarm => ({ group: '', customSound: null, customSoundName: '', ...alarm }));
   merged.reminders = (merged.reminders || []).map(reminder => ({ locationEnabled: false, locationLat: null, locationLng: null, locationRadius: 300, locationLabel: '', ...reminder }));
   return merged;
+}
+
+// =============================================
+// GOOGLE CALENDAR (.ics) EXPORT / IMPORT
+// =============================================
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function toIcsDateTime(dateStr, timeStr) {
+  const [y, mo, d] = dateStr.split('-').map(Number);
+  const [h, mi] = (timeStr || '00:00').split(':').map(Number);
+  return `${y}${pad2(mo)}${pad2(d)}T${pad2(h)}${pad2(mi)}00`;
+}
+
+function icsEscape(str) {
+  return (str || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
+}
+
+function exportToIcs() {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Pareshaan//EN', 'CALSCALE:GREGORIAN'];
+
+  state.tasks.forEach(task => {
+    if (!task.date) return;
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:task-${task.id}@pareshaan`);
+    lines.push(`DTSTAMP:${toIcsDateTime(getTodayDateString(), '00:00')}Z`);
+    lines.push(`DTSTART:${toIcsDateTime(task.date, task.time || '09:00')}`);
+    lines.push(`SUMMARY:${icsEscape(task.title)}`);
+    if (task.desc) lines.push(`DESCRIPTION:${icsEscape(task.desc)}`);
+    if (task.recurrence === 'daily') lines.push('RRULE:FREQ=DAILY');
+    if (task.recurrence === 'weekly') lines.push('RRULE:FREQ=WEEKLY');
+    if (task.recurrence === 'weekdays') lines.push('RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
+    lines.push('END:VEVENT');
+  });
+
+  state.reminders.forEach(reminder => {
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:reminder-${reminder.id}@pareshaan`);
+    lines.push(`DTSTAMP:${toIcsDateTime(getTodayDateString(), '00:00')}Z`);
+    lines.push(`DTSTART:${toIcsDateTime(reminder.date || getTodayDateString(), reminder.time)}`);
+    lines.push(`SUMMARY:${icsEscape(reminder.title)}`);
+    if (reminder.message) lines.push(`DESCRIPTION:${icsEscape(reminder.message)}`);
+    if (reminder.repeat === 'daily') lines.push('RRULE:FREQ=DAILY');
+    if (reminder.repeat === 'weekly') lines.push('RRULE:FREQ=WEEKLY');
+    if (reminder.repeat === 'weekdays') lines.push('RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
+    lines.push('END:VEVENT');
+  });
+
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `pareshaan-calendar-${getTodayDateString()}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast('📆', '.ics file exported! Import it into Google Calendar.');
+}
+
+function importIcsFile(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = reader.result;
+      const events = text.split('BEGIN:VEVENT').slice(1);
+      let imported = 0;
+
+      events.forEach(block => {
+        const summaryMatch = block.match(/SUMMARY:(.+)/);
+        const dtStartMatch = block.match(/DTSTART[^:]*:(\d{8})T?(\d{6})?/);
+        if (!summaryMatch || !dtStartMatch) return;
+
+        const summary = summaryMatch[1].trim().replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\n/g, ' ');
+        const raw = dtStartMatch[1];
+        const date = `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}`;
+        let time = '';
+        if (dtStartMatch[2]) time = `${dtStartMatch[2].slice(0,2)}:${dtStartMatch[2].slice(2,4)}`;
+
+        state.tasks.unshift({
+          id: generateId(), title: summary, desc: '', priority: 'medium', category: 'other',
+          date, time, reminder: false, tags: ['imported'], link: '', recurrence: 'none',
+          recurrenceEndType: 'never', recurrenceEndDate: '', recurrenceEndCount: 0, occurrenceCount: 0,
+          dependsOn: null, timeSpentSeconds: 0, attachments: [], subtasks: [],
+          done: false, createdAt: Date.now(), order: state.tasks.length
+        });
+        imported++;
+      });
+
+      saveState();
+      renderTasks(getCurrentFilter());
+      updateStats();
+      showToast('📆', `${imported} event(s) imported as tasks!`);
+    } catch (err) {
+      console.warn('ICS import error:', err);
+      showToast('❌', 'Could not read that .ics file');
+    } finally {
+      e.target.value = '';
+    }
+  };
+  reader.readAsText(file);
+}
+
+// =============================================
+// INSIGHTS IMAGE EXPORT
+// =============================================
+
+async function exportInsightsAsImage() {
+  if (typeof html2canvas === 'undefined') {
+    showToast('❌', 'Image export library failed to load — check your connection');
+    return;
+  }
+  const target = document.getElementById('tab-insights');
+  if (!target) return;
+  showToast('🖼️', 'Generating image...', 2000);
+  try {
+    const canvas = await html2canvas(target, {
+      backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--bg') || '#0f0f1a',
+      scale: 2
+    });
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pareshaan-insights-${getTodayDateString()}.png`;
+    a.click();
+    showToast('✅', 'Insights image saved!');
+  } catch (e) {
+    console.warn('Image export error:', e);
+    showToast('❌', 'Could not generate image');
+  }
 }
 
 // =============================================
@@ -2189,6 +3394,29 @@ async function installApp() {
 
 function setupEventListeners() {
 
+  // Name setup (first launch)
+  document.getElementById('name-setup-btn')?.addEventListener('click', completeNameSetup);
+  document.getElementById('name-setup-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') completeNameSetup();
+  });
+
+  // Quick Notes
+  document.getElementById('notes-btn')?.addEventListener('click', openNotesPanel);
+  document.getElementById('add-note-btn')?.addEventListener('click', addQuickNote);
+  document.getElementById('new-note-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addQuickNote(); }
+  });
+  document.querySelectorAll('.note-color-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.note-color-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
+  document.getElementById('notes-grid')?.addEventListener('click', (e) => {
+    const del = e.target.closest('.note-delete');
+    if (del) deleteQuickNote(del.dataset.id);
+  });
+
   // Theme toggle
   document.getElementById('theme-toggle')?.addEventListener('click', toggleTheme);
 
@@ -2250,6 +3478,34 @@ function setupEventListeners() {
     }
   });
 
+  // Recurrence end fields
+  document.getElementById('task-recurrence')?.addEventListener('change', toggleRecurrenceEndVisibility);
+  document.getElementById('task-recur-end-type')?.addEventListener('change', toggleRecurrenceEndVisibility);
+
+  // Attachments
+  document.getElementById('task-attachment-upload')?.addEventListener('change', (e) => {
+    handleAttachmentUpload(e.target.files);
+    e.target.value = '';
+  });
+  document.getElementById('attachment-editor-list')?.addEventListener('click', (e) => {
+    const remove = e.target.closest('.attachment-edit-remove');
+    if (remove) removeModalAttachment(remove.dataset.fileId);
+  });
+
+  // Templates
+  document.getElementById('save-as-template-btn')?.addEventListener('click', saveCurrentAsTemplate);
+  document.getElementById('template-chip-list')?.addEventListener('click', (e) => {
+    const apply = e.target.closest('.template-chip-apply');
+    const remove = e.target.closest('.template-chip-remove');
+    if (apply) applyTemplate(apply.dataset.id);
+    if (remove) deleteTemplate(remove.dataset.id);
+  });
+
+  // Voice input
+  document.getElementById('voice-input-btn')?.addEventListener('click', () => {
+    VoiceInput.start('task-title');
+  });
+
   // Filter chips
   document.querySelectorAll('.chip').forEach(chip => {
     chip.addEventListener('click', () => {
@@ -2295,9 +3551,19 @@ function setupEventListeners() {
     const editBtn = e.target.closest('.edit-task');
     const deleteBtn = e.target.closest('.delete-task');
     const subMini = e.target.closest('.subtask-mini-item');
+    const pomodoroBtn = e.target.closest('.pomodoro-btn');
+    const attachmentChip = e.target.closest('.open-attachment');
 
     if (subMini) {
       toggleSubtaskDone(subMini.dataset.taskId, subMini.dataset.subId);
+      return;
+    }
+    if (pomodoroBtn) {
+      togglePomodoro(pomodoroBtn.dataset.id);
+      return;
+    }
+    if (attachmentChip) {
+      AttachmentDB.openFile(attachmentChip.dataset.fileId);
       return;
     }
     if (checkbox) {
@@ -2308,6 +3574,15 @@ function setupEventListeners() {
     if (editBtn) openTaskModal(editBtn.dataset.id);
     if (deleteBtn) deleteTask(deleteBtn.dataset.id);
   });
+
+  // Swipe gestures (touch)
+  const taskListEl = document.getElementById('task-list');
+  taskListEl?.addEventListener('touchstart', (e) => {
+    const card = e.target.closest('.task-card');
+    if (card) handleSwipeStart(e, card);
+  }, { passive: true });
+  taskListEl?.addEventListener('touchmove', handleSwipeMove, { passive: true });
+  taskListEl?.addEventListener('touchend', handleSwipeEnd);
 
   // Drag & drop on task list
   const taskList = document.getElementById('task-list');
@@ -2403,12 +3678,26 @@ function setupEventListeners() {
   });
 
   // Settings
+  document.getElementById('save-name-btn')?.addEventListener('click', saveUserName);
+  document.getElementById('settings-name-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveUserName();
+  });
+  document.getElementById('settings-sound-enabled')?.addEventListener('change', (e) => setSoundEnabled(e.target.checked));
+  document.getElementById('replay-tutorial-btn')?.addEventListener('click', replayOnboarding);
   document.getElementById('settings-language')?.addEventListener('change', (e) => setLanguage(e.target.value));
   document.getElementById('settings-accent')?.addEventListener('click', (e) => {
     const swatch = e.target.closest('.accent-swatch');
     if (swatch) setAccentColor(swatch.dataset.color);
   });
   document.getElementById('settings-snooze')?.addEventListener('change', (e) => setSnoozeMinutes(e.target.value));
+  document.getElementById('settings-max-snoozes')?.addEventListener('change', (e) => setMaxSnoozes(e.target.value));
+  document.getElementById('settings-dismiss-challenge')?.addEventListener('change', (e) => setDismissChallenge(e.target.value));
+  document.getElementById('settings-volume-ramp')?.addEventListener('change', (e) => setVolumeRamp(e.target.checked));
+  document.getElementById('settings-font-size')?.addEventListener('change', (e) => setFontSize(e.target.value));
+  document.getElementById('settings-high-contrast')?.addEventListener('change', (e) => setHighContrast(e.target.checked));
+  document.getElementById('settings-daily-goal')?.addEventListener('change', (e) => setDailyGoal(e.target.value));
+  document.getElementById('settings-weekly-goal')?.addEventListener('change', (e) => setWeeklyGoal(e.target.value));
+  document.getElementById('clear-notification-history')?.addEventListener('click', clearNotificationHistory);
   document.getElementById('settings-pin-toggle')?.addEventListener('change', (e) => {
     if (e.target.checked) {
       document.getElementById('pin-setup-fields')?.classList.remove('hidden');
@@ -2418,12 +3707,33 @@ function setupEventListeners() {
   });
   document.getElementById('pin-setup-confirm-btn')?.addEventListener('click', () => {
     const pin = document.getElementById('pin-setup-input').value.trim();
+    const confirmField = document.getElementById('pin-setup-confirm-input');
+
     if (!/^\d{4}$/.test(pin)) {
       showToast('⚠️', 'PIN must be exactly 4 digits');
       return;
     }
+    if (confirmField && confirmField.classList.contains('hidden')) {
+      // Step 1: ask for confirmation
+      confirmField.classList.remove('hidden');
+      confirmField.value = '';
+      confirmField.focus();
+      document.getElementById('pin-setup-confirm-btn').textContent = 'Confirm PIN';
+      return;
+    }
+    // Step 2: check confirmation matches
+    if (confirmField && confirmField.value.trim() !== pin) {
+      showToast('❌', "PINs don't match — try again");
+      document.getElementById('pin-setup-input').value = '';
+      confirmField.value = '';
+      confirmField.classList.add('hidden');
+      document.getElementById('pin-setup-confirm-btn').textContent = 'Set PIN';
+      return;
+    }
     enablePinLock(pin);
     document.getElementById('pin-setup-input').value = '';
+    if (confirmField) { confirmField.value = ''; confirmField.classList.add('hidden'); }
+    document.getElementById('pin-setup-confirm-btn').textContent = 'Set PIN';
   });
 
   // PIN lock screen
@@ -2441,6 +3751,16 @@ function setupEventListeners() {
     document.getElementById('import-file-input')?.click();
   });
   document.getElementById('import-file-input')?.addEventListener('change', importData);
+
+  // Google Calendar (.ics)
+  document.getElementById('export-ics')?.addEventListener('click', exportToIcs);
+  document.getElementById('import-ics')?.addEventListener('click', () => {
+    document.getElementById('import-ics-input')?.click();
+  });
+  document.getElementById('import-ics-input')?.addEventListener('change', importIcsFile);
+
+  // Insights image export
+  document.getElementById('export-insights-image')?.addEventListener('click', exportInsightsAsImage);
 
   // Clear all data
   document.getElementById('clear-all-data')?.addEventListener('click', () => {
@@ -2469,7 +3789,16 @@ function setupEventListeners() {
 
   // Alarm ring modal
   document.getElementById('snooze-btn')?.addEventListener('click', () => AlarmSystem.snooze());
-  document.getElementById('stop-alarm-btn')?.addEventListener('click', () => AlarmSystem.stopRinging());
+  document.getElementById('stop-alarm-btn')?.addEventListener('click', () => AlarmSystem.attemptStop());
+  document.getElementById('challenge-submit-btn')?.addEventListener('click', checkMathChallengeAnswer);
+  document.getElementById('challenge-answer-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') checkMathChallengeAnswer();
+  });
+  document.getElementById('shake-tap-btn')?.addEventListener('click', tapAsShake);
+
+  // Onboarding
+  document.getElementById('onboarding-next-btn')?.addEventListener('click', onboardingNext);
+  document.getElementById('onboarding-skip-btn')?.addEventListener('click', finishOnboarding);
 
   // Install banner
   document.getElementById('install-btn')?.addEventListener('click', installApp);
@@ -2513,32 +3842,121 @@ function setupEventListeners() {
 function startAppAfterUnlock() {
   applyTheme(state.settings.theme);
   applyAccentColor(state.settings.accentColor);
+  applyFontSize(state.settings.fontSize);
+  applyHighContrast(state.settings.highContrast);
   applyTranslations();
   initDailyReminderUI();
   renderTasks();
   renderAlarms();
   renderReminders();
+  renderNotes();
   updateStats();
   updateClock();
   setInterval(updateClock, 1000);
   AlarmSystem.start();
   LocationReminders.start();
   checkBackupReminder();
+  loadDailyQuote();
+  updateGreetingHeader();
 
   document.getElementById('splash-screen')?.classList.add('hidden');
+  document.getElementById('name-setup-overlay')?.classList.add('hidden');
   document.getElementById('app')?.classList.remove('hidden');
 
-  const isFirstVisit = !localStorage.getItem('pareshaan_visited');
-  if (isFirstVisit) {
-    localStorage.setItem('pareshaan_visited', 'true');
-    setTimeout(() => {
-      showToast('👋', 'Welcome to Pareshaan!', 4000);
-    }, 800);
+  showGreetingAnimation();
+
+  if (!state.settings.onboardingSeen) {
+    setTimeout(() => startOnboarding(), 2200);
   }
 }
 
+function getTimeOfDayGreeting() {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function updateGreetingHeader() {
+  const el = document.getElementById('header-greeting');
+  if (!el) return;
+  const name = state.settings.userName;
+  el.textContent = name ? `${getTimeOfDayGreeting()}, ${name}` : getTimeOfDayGreeting();
+}
+
+function showGreetingAnimation() {
+  const overlay = document.getElementById('greeting-overlay');
+  if (!overlay) return;
+  const name = state.settings.userName;
+  const titleEl = document.getElementById('greeting-title');
+  const subEl = document.getElementById('greeting-sub');
+  if (titleEl) titleEl.textContent = name ? `Hello, ${name} 👋` : 'Hello! 👋';
+  if (subEl) subEl.textContent = getTimeOfDayGreeting() + ' — ready to make today count?';
+
+  overlay.classList.remove('hidden');
+  overlay.classList.add('greeting-visible');
+  setTimeout(() => {
+    overlay.classList.add('greeting-fade-out');
+    setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('greeting-visible', 'greeting-fade-out');
+    }, 500);
+  }, 1600);
+}
+
+// =============================================
+// ONBOARDING TUTORIAL
+// =============================================
+
+const ONBOARDING_STEPS = [
+  { icon: '👋', title: 'Welcome to Pareshaan!', desc: 'Your all-in-one daily task manager, alarm clock, and reminder app. Let\'s take a 30-second tour.' },
+  { icon: '📋', title: 'Tasks', desc: 'Add tasks with priorities, tags, subtasks, and due dates. Swipe right to complete, swipe left to delete.' },
+  { icon: '⏰', title: 'Alarms & Reminders', desc: 'Set repeatable alarms with custom sounds, and reminders for one-off or recurring events.' },
+  { icon: '📅', title: 'Calendar & Insights', desc: 'See everything on a calendar, and track your streaks and progress in Insights.' },
+  { icon: '⚙️', title: 'Make it yours', desc: 'Change language, theme color, font size, and lock the app with a PIN — all in Settings.' }
+];
+let onboardingStep = 0;
+
+function startOnboarding() {
+  onboardingStep = 0;
+  renderOnboardingStep();
+  document.getElementById('onboarding-overlay')?.classList.remove('hidden');
+}
+
+function renderOnboardingStep() {
+  const step = ONBOARDING_STEPS[onboardingStep];
+  const iconEl = document.getElementById('onboarding-icon');
+  const titleEl = document.getElementById('onboarding-title');
+  const descEl = document.getElementById('onboarding-desc');
+  const dotsEl = document.getElementById('onboarding-dots');
+  const nextBtn = document.getElementById('onboarding-next-btn');
+  if (iconEl) iconEl.textContent = step.icon;
+  if (titleEl) titleEl.textContent = step.title;
+  if (descEl) descEl.textContent = step.desc;
+  if (dotsEl) {
+    dotsEl.innerHTML = ONBOARDING_STEPS.map((_, i) =>
+      `<span class="onboarding-dot ${i === onboardingStep ? 'active' : ''}"></span>`).join('');
+  }
+  if (nextBtn) nextBtn.textContent = onboardingStep === ONBOARDING_STEPS.length - 1 ? 'Get Started 🚀' : 'Next →';
+}
+
+function onboardingNext() {
+  if (onboardingStep < ONBOARDING_STEPS.length - 1) {
+    onboardingStep++;
+    renderOnboardingStep();
+  } else {
+    finishOnboarding();
+  }
+}
+
+function finishOnboarding() {
+  state.settings.onboardingSeen = true;
+  saveState();
+  document.getElementById('onboarding-overlay')?.classList.add('hidden');
+}
+
 function init() {
-  console.log('%c⏰ Pareshaan v3.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
+  console.log('%c⏰ Pareshaan v5.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
 
   setupEventListeners();
   registerServiceWorker();
@@ -2551,7 +3969,7 @@ function init() {
     if (PinLock.isLockedNow()) {
       PinLock.showLockScreen();
     } else {
-      startAppAfterUnlock();
+      proceedToApp();
       const params = new URLSearchParams(window.location.search);
       if (params.get('action') === 'add-task') setTimeout(() => openTaskModal(), 500);
       if (params.get('action') === 'add-alarm') setTimeout(() => { switchTab('alarms'); openAlarmModal(); }, 500);
