@@ -1,7 +1,7 @@
-// Pareshaan Service Worker v7.0
+// Pareshaan Service Worker v9.0
 // Made by Manish Rajdoot
 
-const CACHE_NAME = 'pareshaan-v7.0';
+const CACHE_NAME = 'pareshaan-v9.0';
 const ASSETS = [
   './',
   './index.html',

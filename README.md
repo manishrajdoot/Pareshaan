@@ -4,7 +4,7 @@
 
 Offline-ready · Dark/Light mode · Push notifications · Vibration & audio alerts · Works on mobile and desktop.
 
-![Version](https://img.shields.io/badge/version-7.0.0-7c3aed?style=flat-square)
+![Version](https://img.shields.io/badge/version-9.0.0-7c3aed?style=flat-square)
 ![License](https://img.shields.io/badge/license-Boost%201.0-blue?style=flat-square)
 ![PWA](https://img.shields.io/badge/PWA-installable-success?style=flat-square)
 
@@ -130,6 +130,40 @@ The optional "Export Insights as Image" feature loads html2canvas from a CDN, an
 motivational quote tries a public quotes API — both need an internet connection to fetch
 fresh content and fall back gracefully (a bundled quote list) when offline; everything else
 works fully offline.
+
+## 🗺️ What's New in v9.0.0
+
+- Fixed the background-music feature: the YouTube ID parser now handles real-world
+  share links reliably (mobile share links, `youtu.be`, `/shorts/`, extra tracking
+  params), and failures (blocked network, embedding disabled, offline) now show a
+  clear message instead of silently doing nothing.
+- The music player is now a proper mini player: thumbnail, a playlist queue (add
+  several links, click any to jump to it), previous/next, a seekable progress bar,
+  and a volume slider — expandable/collapsible, and keeps playing while you use the
+  rest of the app.
+- Notes can now be edited (not just deleted and retyped), pinned to the top,
+  searched, and sorted, with a live word/character counter.
+- Fixed a small visual glitch where the note action buttons could overlap the first
+  line of note text.
+
+## 🗺️ What's New in v8.0.0
+
+- **Local Signup & Login**: a multi-step signup collects your name, username, email,
+  mobile, DOB, address, a password (with a security question for recovery), and your
+  4-digit app-lock PIN — all in one flow, ending with a human-verification step.
+  Everything is stored only on this device (hashed with SHA-256 via the Web Crypto
+  API); there is no real server, so "forgot password" works through your security
+  question, not email. A "Log Out" option in Settings brings back the full login
+  screen next time.
+- Hardened the website-vs-installed-app detection so in-app browsers/webviews
+  (WhatsApp, Instagram, Android System WebView, etc.) reliably see the landing page.
+- Animated, blurred floating shapes on the signup/login/landing pages and a subtle
+  version in the app header — works in both dark and light themes.
+- More sound feedback: a light click on buttons/tabs and a distinct tone for toggles.
+- Notes got a lot richer: a formatting toolbar (bold, italic, strikethrough, code,
+  headings, quotes, lists, checklists), voice input, and an optional YouTube link
+  that plays as background music in a small persistent player while you keep using
+  the app.
 
 ## 🗺️ What's New in v7.0.0
 

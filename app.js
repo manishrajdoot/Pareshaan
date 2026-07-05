@@ -11,7 +11,7 @@
 // =============================================
 
 const APP_KEY = 'pareshaan_data';
-const APP_VERSION = '7.0.0';
+const APP_VERSION = '9.0.0';
 
 const defaultState = {
   tasks: [],
@@ -21,6 +21,23 @@ const defaultState = {
   notificationHistory: [],
   badges: [],
   notes: [],
+  account: {
+    registered: false,
+    loggedIn: false,
+    firstName: '',
+    lastName: '',
+    username: '',
+    email: '',
+    mobile: '',
+    dob: '',
+    country: '',
+    state: '',
+    address: '',
+    pinCodeAddr: '',
+    passwordHash: '',
+    securityQuestion: '',
+    securityAnswerHash: ''
+  },
   settings: {
     theme: 'dark',
     accentColor: 'purple',
@@ -159,6 +176,7 @@ function loadState() {
       merged.notificationHistory = merged.notificationHistory || [];
       merged.badges = merged.badges || [];
       merged.notes = merged.notes || [];
+      merged.account = { ...defaultState.account, ...(parsed.account || {}) };
       merged.tasks = (merged.tasks || []).map((task, i) => ({
         subtasks: [], tags: [], link: '', recurrence: 'none', order: i,
         dependsOn: null, timeSpentSeconds: 0, attachments: [],
@@ -259,11 +277,45 @@ function formatDuration(totalSeconds) {
 
 const NOTE_COLORS = ['yellow', 'pink', 'blue', 'green', 'purple'];
 
+function renderNoteMarkdown(text) {
+  let html = escapeHtml(text);
+  html = html.replace(/```([\s\S]+?)```/g, '<pre>$1</pre>');
+  html = html.replace(/`(.+?)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/~~(.+?)~~/g, '<del>$1</del>');
+  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+  html = html.replace(/^&gt; (.+)$/gm, '<span class="note-quote">$1</span>');
+  html = html.replace(/^# (.+)$/gm, '<strong class="note-heading">$1</strong>');
+  html = html.replace(/^- \[ \] (.+)$/gm, '☐ $1');
+  html = html.replace(/^- \[x\] (.+)$/gim, '☑ $1');
+  html = html.replace(/^- (.+)$/gm, '• $1');
+  html = html.replace(/^\d+\. (.+)$/gm, '‣ $1');
+  html = html.replace(/\n/g, '<br>');
+  return html;
+}
+
+let editingNoteId = null;
+let noteSearchQuery = '';
+let noteSortMode = 'newest';
+
 function renderNotes() {
   const container = document.getElementById('notes-grid');
   const empty = document.getElementById('notes-empty');
   if (!container) return;
-  const notes = state.notes || [];
+  let notes = [...(state.notes || [])];
+
+  if (noteSearchQuery.trim()) {
+    const q = noteSearchQuery.trim().toLowerCase();
+    notes = notes.filter(n => n.text.toLowerCase().includes(q));
+  }
+
+  switch (noteSortMode) {
+    case 'oldest': notes.sort((a, b) => a.createdAt - b.createdAt); break;
+    case 'color': notes.sort((a, b) => a.color.localeCompare(b.color)); break;
+    default: notes.sort((a, b) => b.createdAt - a.createdAt);
+  }
+  // Pinned notes always float to the top, regardless of sort mode
+  notes.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
 
   if (notes.length === 0) {
     if (empty) empty.style.display = 'block';
@@ -272,13 +324,40 @@ function renderNotes() {
   }
   if (empty) empty.style.display = 'none';
 
-  container.innerHTML = notes.slice().sort((a, b) => b.createdAt - a.createdAt).map(note => `
-    <div class="sticky-note note-${note.color}" data-id="${note.id}">
-      <button class="note-delete" data-id="${note.id}" title="Delete">✕</button>
-      <p class="note-text">${escapeHtml(note.text)}</p>
+  container.innerHTML = notes.map(note => `
+    <div class="sticky-note note-${note.color} ${note.pinned ? 'pinned' : ''}" data-id="${note.id}">
+      <div class="note-top-actions">
+        <button class="note-pin ${note.pinned ? 'active' : ''}" data-id="${note.id}" title="${note.pinned ? 'Unpin' : 'Pin'}">📌</button>
+        <button class="note-edit" data-id="${note.id}" title="Edit">✏️</button>
+        <button class="note-delete" data-id="${note.id}" title="Delete">✕</button>
+      </div>
+      <p class="note-text">${renderNoteMarkdown(note.text)}</p>
       <span class="note-time">${new Date(note.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
     </div>
   `).join('');
+}
+
+function insertMarkdownToken(token, wrap) {
+  const textarea = document.getElementById('new-note-input');
+  if (!textarea) return;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const selected = textarea.value.substring(start, end);
+  const insertion = wrap ? `${token}${selected || 'text'}${token}` : `${token}${selected}`;
+  textarea.value = textarea.value.substring(0, start) + insertion + textarea.value.substring(end);
+  textarea.focus();
+  const cursorPos = start + insertion.length;
+  textarea.setSelectionRange(cursorPos, cursorPos);
+  updateNoteWordCount();
+}
+
+function updateNoteWordCount() {
+  const textarea = document.getElementById('new-note-input');
+  const counter = document.getElementById('note-word-count');
+  if (!textarea || !counter) return;
+  const text = textarea.value;
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  counter.textContent = `${words} word${words === 1 ? '' : 's'} · ${text.length}/500`;
 }
 
 function addQuickNote() {
@@ -287,11 +366,42 @@ function addQuickNote() {
   if (!text) return;
   const activeColorBtn = document.querySelector('.note-color-btn.active');
   const color = activeColorBtn ? activeColorBtn.dataset.color : 'yellow';
-  state.notes.unshift({ id: generateId(), text, color, createdAt: Date.now() });
+
+  if (editingNoteId) {
+    const note = state.notes.find(n => n.id === editingNoteId);
+    if (note) { note.text = text; note.color = color; }
+    editingNoteId = null;
+    document.getElementById('add-note-btn').textContent = '+ Add';
+    showToast('✅', 'Note updated!');
+  } else {
+    state.notes.unshift({ id: generateId(), text, color, pinned: false, createdAt: Date.now() });
+    showToast('📝', 'Note added!');
+  }
+
   saveState();
   if (input) input.value = '';
+  updateNoteWordCount();
   renderNotes();
-  showToast('📝', 'Note added!');
+}
+
+function startEditingNote(id) {
+  const note = state.notes.find(n => n.id === id);
+  if (!note) return;
+  editingNoteId = id;
+  const input = document.getElementById('new-note-input');
+  if (input) { input.value = note.text; input.focus(); }
+  document.querySelectorAll('.note-color-btn').forEach(b => b.classList.toggle('active', b.dataset.color === note.color));
+  const addBtn = document.getElementById('add-note-btn');
+  if (addBtn) addBtn.textContent = '💾 Update';
+  updateNoteWordCount();
+}
+
+function toggleNotePin(id) {
+  const note = state.notes.find(n => n.id === id);
+  if (!note) return;
+  note.pinned = !note.pinned;
+  saveState();
+  renderNotes();
 }
 
 function deleteQuickNote(id) {
@@ -300,7 +410,233 @@ function deleteQuickNote(id) {
   renderNotes();
 }
 
+// =============================================
+// PRO BACKGROUND MUSIC PLAYER (YouTube, used from Notes)
+// =============================================
+
+let ytPlayer = null;
+let ytApiReady = false;
+let ytApiLoadFailed = false;
+let musicQueue = []; // [{ id, title }]
+let musicQueueIndex = -1;
+let ytProgressInterval = null;
+let ytIsSeeking = false;
+
+window.onYouTubeIframeAPIReady = function () { ytApiReady = true; };
+// If the API script can't load at all (blocked network, offline, file:// testing,
+// an ad-blocker, etc.), fail gracefully instead of hanging forever.
+setTimeout(() => { if (!ytApiReady) ytApiLoadFailed = true; }, 8000);
+
+function extractYouTubeId(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url.trim());
+    const host = u.hostname.replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const id = u.pathname.split('/').filter(Boolean)[0];
+      if (id && id.length >= 10) return id.slice(0, 11);
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+      if (u.pathname === '/watch' && u.searchParams.get('v')) return u.searchParams.get('v').slice(0, 11);
+      const m = u.pathname.match(/\/(embed|shorts|live)\/([\w-]{11})/);
+      if (m) return m[2];
+    }
+  } catch (e) { /* not a valid URL, fall through to regex below */ }
+
+  const patterns = [/[?&]v=([\w-]{11})/, /youtu\.be\/([\w-]{11})/, /\/(?:embed|shorts|live)\/([\w-]{11})/];
+  for (const p of patterns) {
+    const m = url.match(p);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function formatPlayerTime(seconds) {
+  if (!isFinite(seconds) || seconds < 0) return '0:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function addToMusicQueue() {
+  const input = document.getElementById('youtube-url-input');
+  const url = input?.value.trim();
+  const id = extractYouTubeId(url);
+  if (!id) { showToast('❌', "Couldn't read a video ID from that link — try copying it again"); return; }
+
+  musicQueue.push({ id, title: 'Loading title...' });
+  renderMusicQueue();
+  if (input) input.value = '';
+
+  if (musicQueueIndex === -1) {
+    playQueueIndex(musicQueue.length - 1);
+  } else {
+    showToast('➕', 'Added to queue');
+  }
+}
+
+function renderMusicQueue() {
+  const list = document.getElementById('music-queue-list');
+  if (!list) return;
+  if (musicQueue.length === 0) { list.innerHTML = ''; return; }
+  list.innerHTML = musicQueue.map((track, i) => `
+    <div class="queue-item ${i === musicQueueIndex ? 'playing' : ''}" data-index="${i}">
+      <img src="https://img.youtube.com/vi/${track.id}/default.jpg" alt="" class="queue-thumb" />
+      <span class="queue-title">${escapeHtml(track.title || track.id)}</span>
+      ${i === musicQueueIndex ? '<span class="queue-playing-icon">🎵</span>' : ''}
+      <button class="queue-remove" data-index="${i}" title="Remove">✕</button>
+    </div>
+  `).join('');
+}
+
+function playQueueIndex(index) {
+  if (index < 0 || index >= musicQueue.length) return;
+  musicQueueIndex = index;
+  const track = musicQueue[index];
+  document.getElementById('youtube-player-bar')?.classList.remove('hidden');
+  document.getElementById('youtube-player-bar')?.classList.add('loading');
+  const label = document.getElementById('youtube-track-label');
+  if (label) label.textContent = '🎵 Loading...';
+  document.getElementById('youtube-thumb').src = `https://img.youtube.com/vi/${track.id}/default.jpg`;
+  renderMusicQueue();
+
+  const createOrLoad = () => {
+    if (ytPlayer && ytPlayer.loadVideoById) {
+      ytPlayer.loadVideoById(track.id);
+    } else {
+      ytPlayer = new YT.Player('youtube-iframe-container', {
+        height: '1', width: '1',
+        videoId: track.id,
+        playerVars: { autoplay: 1 },
+        events: {
+          onReady: (e) => {
+            e.target.playVideo();
+            e.target.setVolume(parseInt(document.getElementById('youtube-volume')?.value || '70', 10));
+            startProgressPolling();
+          },
+          onStateChange: handleYtStateChange,
+          onError: handleYtError
+        }
+      });
+    }
+  };
+
+  if (ytApiReady && window.YT && window.YT.Player) {
+    createOrLoad();
+  } else if (ytApiLoadFailed) {
+    showToast('❌', 'Music player could not load (no internet, or this browser/site blocked YouTube). Try opening Pareshaan over https:// instead of a local file.');
+    document.getElementById('youtube-player-bar')?.classList.add('hidden');
+  } else {
+    const check = setInterval(() => {
+      if (window.YT && window.YT.Player) { clearInterval(check); createOrLoad(); }
+      if (ytApiLoadFailed) {
+        clearInterval(check);
+        showToast('❌', 'Music player could not load — check your internet connection.');
+        document.getElementById('youtube-player-bar')?.classList.add('hidden');
+      }
+    }, 300);
+  }
+}
+
+function handleYtStateChange(e) {
+  const bar = document.getElementById('youtube-player-bar');
+  const label = document.getElementById('youtube-track-label');
+  const btn = document.getElementById('youtube-playpause-btn');
+  bar?.classList.remove('loading');
+
+  if (e.data === YT.PlayerState.PLAYING) {
+    if (btn) btn.textContent = '⏸️';
+    const data = ytPlayer.getVideoData ? ytPlayer.getVideoData() : null;
+    if (data && data.title && musicQueue[musicQueueIndex]) {
+      musicQueue[musicQueueIndex].title = data.title;
+      if (label) label.textContent = `🎵 ${data.title}`;
+      renderMusicQueue();
+    }
+  } else if (e.data === YT.PlayerState.PAUSED) {
+    if (btn) btn.textContent = '▶️';
+  } else if (e.data === YT.PlayerState.ENDED) {
+    playNextInQueue();
+  }
+}
+
+function handleYtError() {
+  showToast('❌', "This video can't be played (embedding may be disabled) — skipping to the next one");
+  playNextInQueue();
+}
+
+function startProgressPolling() {
+  if (ytProgressInterval) clearInterval(ytProgressInterval);
+  ytProgressInterval = setInterval(() => {
+    if (!ytPlayer || !ytPlayer.getCurrentTime || ytIsSeeking) return;
+    const current = ytPlayer.getCurrentTime() || 0;
+    const duration = ytPlayer.getDuration() || 0;
+    const fill = document.getElementById('youtube-progress-fill');
+    const seek = document.getElementById('youtube-seek');
+    if (duration > 0) {
+      const pct = (current / duration) * 100;
+      if (fill) fill.style.width = `${pct}%`;
+      if (seek) seek.value = pct;
+    }
+    const timeLabel = document.getElementById('youtube-time-label');
+    if (timeLabel) timeLabel.textContent = `${formatPlayerTime(current)} / ${formatPlayerTime(duration)}`;
+  }, 1000);
+}
+
+function seekMusicTo(percent) {
+  if (!ytPlayer || !ytPlayer.getDuration) return;
+  const duration = ytPlayer.getDuration() || 0;
+  ytPlayer.seekTo((percent / 100) * duration, true);
+}
+
+function setMusicVolume(vol) {
+  if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(vol);
+  const icon = document.getElementById('youtube-volume-icon');
+  if (icon) icon.textContent = vol == 0 ? '🔇' : vol < 50 ? '🔉' : '🔊';
+}
+
+function toggleYouTubePlayback() {
+  if (!ytPlayer || !ytPlayer.getPlayerState) return;
+  const playerState = ytPlayer.getPlayerState();
+  if (playerState === YT.PlayerState.PLAYING) ytPlayer.pauseVideo();
+  else ytPlayer.playVideo();
+}
+
+function playNextInQueue() {
+  if (musicQueueIndex < musicQueue.length - 1) playQueueIndex(musicQueueIndex + 1);
+  else stopYouTubeMusic();
+}
+
+function playPrevInQueue() {
+  if (musicQueueIndex > 0) playQueueIndex(musicQueueIndex - 1);
+}
+
+function removeFromQueue(index) {
+  musicQueue.splice(index, 1);
+  if (index === musicQueueIndex) {
+    stopYouTubeMusic();
+  } else if (index < musicQueueIndex) {
+    musicQueueIndex--;
+  }
+  renderMusicQueue();
+}
+
+function stopYouTubeMusic() {
+  if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
+  if (ytProgressInterval) clearInterval(ytProgressInterval);
+  musicQueueIndex = -1;
+  document.getElementById('youtube-player-bar')?.classList.add('hidden');
+  renderMusicQueue();
+}
+
+function toggleMusicPlayerExpanded() {
+  document.getElementById('youtube-player-bar')?.classList.toggle('expanded');
+}
+
 function openNotesPanel() {
+  editingNoteId = null;
+  const addBtn = document.getElementById('add-note-btn');
+  if (addBtn) addBtn.textContent = '+ Add';
+  updateNoteWordCount();
   renderNotes();
   document.getElementById('notes-modal')?.classList.remove('hidden');
 }
@@ -636,6 +972,39 @@ const AudioEngine = {
     this.playChime(false);
   },
 
+  playClick() {
+    if (state.settings.soundEnabled === false) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.getMasterGain(ctx));
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(700, ctx.currentTime);
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.08);
+  },
+
+  playToggle(isOn) {
+    if (state.settings.soundEnabled === false) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.getMasterGain(ctx));
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isOn ? 500 : 380, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(isOn ? 780 : 260, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.14);
+  },
+
   stopInterval(intervalId) {
     if (intervalId && intervalId !== 'custom') clearInterval(intervalId);
     if (intervalId === 'custom') this.stopCustom();
@@ -835,31 +1204,273 @@ const PinLock = {
 };
 
 // =============================================
-// FIRST-TIME NAME SETUP
+// AUTH SYSTEM (local-only signup / login / logout)
 // =============================================
 
+let signupStep = 1;
+const SIGNUP_TOTAL_STEPS = 5;
+let signupQuoteInterval = null;
+
+async function hashText(text) {
+  try {
+    const enc = new TextEncoder().encode(text);
+    const buf = await crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) {
+    // Extremely old browsers without SubtleCrypto: fall back to a simple
+    // (non-cryptographic) hash so the flow still works.
+    let h = 0;
+    for (let i = 0; i < text.length; i++) { h = ((h << 5) - h) + text.charCodeAt(i); h |= 0; }
+    return 'fallback-' + h;
+  }
+}
+
 function proceedToApp() {
-  if (!state.settings.setupComplete) {
-    showNameSetupScreen();
+  startAppAfterUnlock();
+}
+
+function startAuthFlow() {
+  document.getElementById('splash-screen')?.classList.add('hidden');
+  if (!state.account.registered) {
+    showSignupPage();
+  } else if (!state.account.loggedIn) {
+    showLoginPage();
+  } else if (PinLock.isLockedNow()) {
+    PinLock.showLockScreen();
   } else {
     startAppAfterUnlock();
   }
 }
 
-function showNameSetupScreen() {
-  document.getElementById('splash-screen')?.classList.add('hidden');
-  document.getElementById('name-setup-overlay')?.classList.remove('hidden');
-  setTimeout(() => document.getElementById('name-setup-input')?.focus(), 300);
+// ---------- Signup ----------
+
+function showSignupPage() {
+  signupStep = 1;
+  renderSignupStep();
+  document.getElementById('signup-overlay')?.classList.remove('hidden');
+  startSignupQuoteRotator();
 }
 
-function completeNameSetup() {
-  const input = document.getElementById('name-setup-input');
-  const name = (input?.value || '').trim().slice(0, 24);
-  state.settings.userName = name;
-  state.settings.setupComplete = true;
+function startSignupQuoteRotator() {
+  const el = document.getElementById('signup-quote');
+  if (!el) return;
+  const setRandomQuote = () => {
+    const q = LOCAL_QUOTES[Math.floor(Math.random() * LOCAL_QUOTES.length)];
+    el.style.opacity = '0';
+    setTimeout(() => {
+      el.textContent = `"${q.text}"`;
+      el.style.opacity = '1';
+    }, 300);
+  };
+  setRandomQuote();
+  if (signupQuoteInterval) clearInterval(signupQuoteInterval);
+  signupQuoteInterval = setInterval(setRandomQuote, 3500);
+}
+
+function stopSignupQuoteRotator() {
+  if (signupQuoteInterval) { clearInterval(signupQuoteInterval); signupQuoteInterval = null; }
+}
+
+function renderSignupStep() {
+  for (let i = 1; i <= SIGNUP_TOTAL_STEPS; i++) {
+    document.getElementById(`signup-step-${i}`)?.classList.toggle('hidden', i !== signupStep);
+  }
+  document.querySelectorAll('.signup-progress-dot').forEach((dot, i) => {
+    dot.classList.toggle('active', i < signupStep);
+  });
+  if (signupStep === SIGNUP_TOTAL_STEPS) generateCaptcha('signup');
+}
+
+function validateSignupStep(step) {
+  if (step === 1) {
+    const first = document.getElementById('signup-firstname').value.trim();
+    const username = document.getElementById('signup-username').value.trim();
+    const email = document.getElementById('signup-email').value.trim();
+    const mobile = document.getElementById('signup-mobile').value.trim();
+    if (!first) { showToast('⚠️', 'First name is required'); return false; }
+    if (!username || username.length < 3) { showToast('⚠️', 'Username must be at least 3 characters'); return false; }
+    if (!/^\S+@\S+\.\S+$/.test(email)) { showToast('⚠️', 'Enter a valid email'); return false; }
+    if (!/^\d{7,15}$/.test(mobile)) { showToast('⚠️', 'Enter a valid mobile number'); return false; }
+    return true;
+  }
+  if (step === 2) {
+    const dob = document.getElementById('signup-dob').value;
+    const country = document.getElementById('signup-country').value.trim();
+    if (!dob) { showToast('⚠️', 'Date of birth is required'); return false; }
+    if (!country) { showToast('⚠️', 'Country is required'); return false; }
+    return true;
+  }
+  if (step === 3) {
+    const pass = document.getElementById('signup-password').value;
+    const confirm = document.getElementById('signup-password-confirm').value;
+    const question = document.getElementById('signup-security-question').value;
+    const answer = document.getElementById('signup-security-answer').value.trim();
+    if (pass.length < 6) { showToast('⚠️', 'Password must be at least 6 characters'); return false; }
+    if (pass !== confirm) { showToast('⚠️', 'Passwords do not match'); return false; }
+    if (!question) { showToast('⚠️', 'Pick a security question'); return false; }
+    if (!answer) { showToast('⚠️', 'Answer your security question'); return false; }
+    return true;
+  }
+  if (step === 4) {
+    const pin = document.getElementById('signup-pin').value;
+    const confirm = document.getElementById('signup-pin-confirm').value;
+    if (!/^\d{4}$/.test(pin)) { showToast('⚠️', 'App lock PIN must be exactly 4 digits'); return false; }
+    if (pin !== confirm) { showToast('⚠️', "PINs don't match"); return false; }
+    return true;
+  }
+  return true;
+}
+
+function signupNextStep() {
+  if (!validateSignupStep(signupStep)) return;
+  if (signupStep < SIGNUP_TOTAL_STEPS) {
+    signupStep++;
+    renderSignupStep();
+  }
+}
+
+function signupPrevStep() {
+  if (signupStep > 1) {
+    signupStep--;
+    renderSignupStep();
+  }
+}
+
+async function finalizeSignup() {
+  const input = document.getElementById('signup-captcha-input');
+  if (!verifyCaptchaValue('signup', input?.value)) {
+    document.getElementById('signup-captcha-error')?.classList.remove('hidden');
+    generateCaptcha('signup');
+    VibrationEngine.vibrate([100, 50, 100]);
+    return;
+  }
+
+  const passwordHash = await hashText(document.getElementById('signup-password').value);
+  const securityAnswerHash = await hashText(document.getElementById('signup-security-answer').value.trim().toLowerCase());
+  const pin = document.getElementById('signup-pin').value;
+
+  state.account = {
+    registered: true,
+    loggedIn: true,
+    firstName: document.getElementById('signup-firstname').value.trim(),
+    lastName: document.getElementById('signup-lastname').value.trim(),
+    username: document.getElementById('signup-username').value.trim(),
+    email: document.getElementById('signup-email').value.trim(),
+    mobile: document.getElementById('signup-mobile').value.trim(),
+    dob: document.getElementById('signup-dob').value,
+    country: document.getElementById('signup-country').value.trim(),
+    state: document.getElementById('signup-state').value.trim(),
+    address: document.getElementById('signup-address').value.trim(),
+    pinCodeAddr: document.getElementById('signup-pincode').value.trim(),
+    passwordHash,
+    securityQuestion: document.getElementById('signup-security-question').value,
+    securityAnswerHash
+  };
+  state.settings.userName = state.account.firstName;
+  state.settings.pinEnabled = true;
+  state.settings.pinCode = pin;
+  state.settings.pinSecurityOnboarded = true;
+  sessionUnlocked = true;
   saveState();
-  document.getElementById('name-setup-overlay')?.classList.add('hidden');
+
+  stopSignupQuoteRotator();
+  document.getElementById('signup-overlay')?.classList.add('hidden');
+  showToast('🎉', `Welcome to Pareshaan, ${state.account.firstName}!`);
   startAppAfterUnlock();
+}
+
+// ---------- Login ----------
+
+function showLoginPage() {
+  document.getElementById('login-username').value = '';
+  document.getElementById('login-password').value = '';
+  document.getElementById('login-error')?.classList.add('hidden');
+  document.getElementById('login-forgot-panel')?.classList.add('hidden');
+  document.getElementById('login-overlay')?.classList.remove('hidden');
+}
+
+async function attemptLogin() {
+  const idValue = document.getElementById('login-username').value.trim().toLowerCase();
+  const password = document.getElementById('login-password').value;
+  const validId = idValue === state.account.username.toLowerCase() || idValue === state.account.email.toLowerCase();
+  const passHash = await hashText(password);
+
+  if (validId && passHash === state.account.passwordHash) {
+    state.account.loggedIn = true;
+    sessionUnlocked = true;
+    saveState();
+    document.getElementById('login-overlay')?.classList.add('hidden');
+    showToast('👋', `Welcome back, ${state.account.firstName}!`);
+    startAppAfterUnlock();
+  } else {
+    document.getElementById('login-error')?.classList.remove('hidden');
+    VibrationEngine.vibrate([100, 50, 100]);
+  }
+}
+
+function showForgotPassword() {
+  const panel = document.getElementById('login-forgot-panel');
+  panel?.classList.remove('hidden');
+  const qEl = document.getElementById('forgot-question-text');
+  if (qEl) qEl.textContent = state.account.securityQuestion || 'No security question set.';
+  document.getElementById('forgot-new-password-fields')?.classList.add('hidden');
+}
+
+async function verifySecurityAnswer() {
+  const answer = document.getElementById('forgot-answer-input').value.trim().toLowerCase();
+  const hash = await hashText(answer);
+  if (hash === state.account.securityAnswerHash) {
+    document.getElementById('forgot-new-password-fields')?.classList.remove('hidden');
+    showToast('✅', 'Verified! Set a new password below.');
+  } else {
+    showToast('❌', 'That answer doesn\'t match our records');
+  }
+}
+
+async function resetForgottenPassword() {
+  const pass = document.getElementById('forgot-new-password').value;
+  const confirm = document.getElementById('forgot-new-password-confirm').value;
+  if (pass.length < 6) { showToast('⚠️', 'Password must be at least 6 characters'); return; }
+  if (pass !== confirm) { showToast('⚠️', 'Passwords do not match'); return; }
+  state.account.passwordHash = await hashText(pass);
+  saveState();
+  showToast('✅', 'Password updated — please log in.');
+  document.getElementById('login-forgot-panel')?.classList.add('hidden');
+}
+
+function logoutAccount() {
+  showConfirm('Log out of Pareshaan?', () => {
+    state.account.loggedIn = false;
+    sessionUnlocked = false;
+    saveState();
+    document.getElementById('app')?.classList.add('hidden');
+    showLoginPage();
+  });
+}
+
+// ---------- Generic math captcha (shared by signup & PIN flows) ----------
+
+let captchaAnswers = {};
+
+function generateCaptcha(prefix) {
+  const a = Math.floor(Math.random() * 40) + 5;
+  const b = Math.floor(Math.random() * 30) + 3;
+  const ops = ['+', '-', '×'];
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  let answer;
+  if (op === '+') answer = a + b;
+  else if (op === '-') answer = a - b;
+  else answer = a * b;
+  captchaAnswers[prefix] = answer;
+  const qEl = document.getElementById(`${prefix}-captcha-question`);
+  if (qEl) qEl.textContent = `${a} ${op} ${b} = ?`;
+  const inputEl = document.getElementById(`${prefix}-captcha-input`);
+  if (inputEl) inputEl.value = '';
+  document.getElementById(`${prefix}-captcha-error`)?.classList.add('hidden');
+}
+
+function verifyCaptchaValue(prefix, inputValue) {
+  return parseInt(inputValue, 10) === captchaAnswers[prefix];
 }
 
 // =============================================
@@ -2895,6 +3506,8 @@ function renderActivityHeatmap() {
 // =============================================
 
 function renderSettings() {
+  const accountDisplay = document.getElementById('account-username-display');
+  if (accountDisplay) accountDisplay.textContent = state.account.username ? `Logged in as @${state.account.username} (${state.account.email})` : '';
   document.getElementById('settings-name-input').value = state.settings.userName || '';
   document.getElementById('settings-sound-enabled').checked = state.settings.soundEnabled !== false;
   document.getElementById('settings-language').value = state.settings.language || 'en';
@@ -3210,6 +3823,7 @@ function loadStateFromObject(parsed) {
   merged.notificationHistory = merged.notificationHistory || [];
   merged.badges = merged.badges || [];
   merged.notes = merged.notes || [];
+  merged.account = { ...defaultState.account, ...(parsed.account || {}) };
   merged.tasks = (merged.tasks || []).map((task, i) => ({
     subtasks: [], tags: [], link: '', recurrence: 'none', order: i,
     dependsOn: null, timeSpentSeconds: 0, attachments: [],
@@ -3473,11 +4087,29 @@ function setupEventListeners() {
   });
   document.getElementById('landing-continue-btn')?.addEventListener('click', hideLandingPageAndStartApp);
 
-  // Name setup (first launch)
-  document.getElementById('name-setup-btn')?.addEventListener('click', completeNameSetup);
-  document.getElementById('name-setup-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') completeNameSetup();
+  // Signup flow
+  document.querySelectorAll('.signup-next-btn').forEach(btn => btn.addEventListener('click', signupNextStep));
+  document.querySelectorAll('.signup-prev-btn').forEach(btn => btn.addEventListener('click', signupPrevStep));
+  document.getElementById('signup-finish-btn')?.addEventListener('click', finalizeSignup);
+  document.getElementById('signup-captcha-refresh-btn')?.addEventListener('click', () => generateCaptcha('signup'));
+  document.querySelectorAll('.toggle-password-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.target);
+      if (!target) return;
+      target.type = target.type === 'password' ? 'text' : 'password';
+      btn.textContent = target.type === 'password' ? '👁️' : '🙈';
+    });
   });
+
+  // Login flow
+  document.getElementById('login-btn')?.addEventListener('click', attemptLogin);
+  document.getElementById('login-password')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') attemptLogin();
+  });
+  document.getElementById('forgot-password-link')?.addEventListener('click', showForgotPassword);
+  document.getElementById('forgot-verify-btn')?.addEventListener('click', verifySecurityAnswer);
+  document.getElementById('forgot-reset-btn')?.addEventListener('click', resetForgottenPassword);
+  document.getElementById('logout-btn')?.addEventListener('click', logoutAccount);
 
   // Quick Notes
   document.getElementById('notes-btn')?.addEventListener('click', openNotesPanel);
@@ -3485,15 +4117,63 @@ function setupEventListeners() {
   document.getElementById('new-note-input')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addQuickNote(); }
   });
+  document.getElementById('new-note-input')?.addEventListener('input', updateNoteWordCount);
   document.querySelectorAll('.note-color-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.note-color-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
     });
   });
+  document.getElementById('note-search-input')?.addEventListener('input', (e) => {
+    noteSearchQuery = e.target.value;
+    renderNotes();
+  });
+  document.getElementById('note-sort-select')?.addEventListener('change', (e) => {
+    noteSortMode = e.target.value;
+    renderNotes();
+  });
   document.getElementById('notes-grid')?.addEventListener('click', (e) => {
     const del = e.target.closest('.note-delete');
+    const pin = e.target.closest('.note-pin');
+    const edit = e.target.closest('.note-edit');
     if (del) deleteQuickNote(del.dataset.id);
+    if (pin) toggleNotePin(pin.dataset.id);
+    if (edit) startEditingNote(edit.dataset.id);
+  });
+
+  // Note formatting toolbar
+  document.querySelectorAll('.note-tool-btn[data-md]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      insertMarkdownToken(btn.dataset.md, btn.dataset.wrap === 'true');
+    });
+  });
+  document.getElementById('note-voice-btn')?.addEventListener('click', () => {
+    VoiceInput.start('new-note-input');
+  });
+
+  // Pro background music player (YouTube link in Notes)
+  document.getElementById('play-music-btn')?.addEventListener('click', addToMusicQueue);
+  document.getElementById('youtube-url-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addToMusicQueue();
+  });
+  document.getElementById('youtube-playpause-btn')?.addEventListener('click', toggleYouTubePlayback);
+  document.getElementById('youtube-stop-btn')?.addEventListener('click', stopYouTubeMusic);
+  document.getElementById('youtube-prev-btn')?.addEventListener('click', playPrevInQueue);
+  document.getElementById('youtube-next-btn')?.addEventListener('click', playNextInQueue);
+  document.getElementById('youtube-expand-btn')?.addEventListener('click', toggleMusicPlayerExpanded);
+  document.getElementById('youtube-track-label')?.addEventListener('click', toggleMusicPlayerExpanded);
+
+  const seekEl = document.getElementById('youtube-seek');
+  seekEl?.addEventListener('input', () => { ytIsSeeking = true; });
+  seekEl?.addEventListener('change', (e) => { seekMusicTo(parseFloat(e.target.value)); ytIsSeeking = false; });
+
+  document.getElementById('youtube-volume')?.addEventListener('input', (e) => setMusicVolume(parseInt(e.target.value, 10)));
+
+  document.getElementById('music-queue-list')?.addEventListener('click', (e) => {
+    const remove = e.target.closest('.queue-remove');
+    const item = e.target.closest('.queue-item');
+    if (remove) { removeFromQueue(parseInt(remove.dataset.index, 10)); return; }
+    if (item) playQueueIndex(parseInt(item.dataset.index, 10));
   });
 
   // Theme toggle
@@ -3905,6 +4585,17 @@ function setupEventListeners() {
     document.getElementById('update-banner')?.classList.add('hidden');
   });
 
+  // Global UI sounds (buttons, tabs, chips, toggles)
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('button, .tab-btn, .chip, .accent-swatch, .day-btn, .cal-mode-btn');
+    if (el && !el.disabled) AudioEngine.playClick();
+  }, true);
+  document.addEventListener('change', (e) => {
+    if (e.target.matches('.toggle-switch input[type="checkbox"]')) {
+      AudioEngine.playToggle(e.target.checked);
+    }
+  });
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
@@ -3949,7 +4640,8 @@ function startAppAfterUnlock() {
   updateGreetingHeader();
 
   document.getElementById('splash-screen')?.classList.add('hidden');
-  document.getElementById('name-setup-overlay')?.classList.add('hidden');
+  document.getElementById('signup-overlay')?.classList.add('hidden');
+  document.getElementById('login-overlay')?.classList.add('hidden');
   document.getElementById('app')?.classList.remove('hidden');
 
   showGreetingAnimation();
@@ -4049,10 +4741,20 @@ function finishOnboarding() {
 // =============================================
 
 function isStandaloneMode() {
-  return window.matchMedia('(display-mode: standalone)').matches ||
-         window.matchMedia('(display-mode: fullscreen)').matches ||
-         window.matchMedia('(display-mode: minimal-ui)').matches ||
-         window.navigator.standalone === true; // iOS Safari "Add to Home Screen"
+  const displayModeStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.navigator.standalone === true; // iOS Safari "Add to Home Screen"
+
+  // Android/iOS in-app webviews (WhatsApp, Instagram, Android System WebView, etc.)
+  // should always be treated as "browser" even if some display-mode media
+  // feature happens to match, since the app isn't actually installed there.
+  const ua = navigator.userAgent || '';
+  const isKnownWebview = /; ?wv\)/i.test(ua) || /FBAN|FBAV|Instagram|Line\/|Twitter/i.test(ua);
+  if (isKnownWebview) return false;
+
+  return displayModeStandalone;
 }
 
 function showLandingPage() {
@@ -4068,7 +4770,7 @@ function hideLandingPageAndStartApp() {
 }
 
 function init() {
-  console.log('%c⏰ Pareshaan v7.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
+  console.log('%c⏰ Pareshaan v9.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
 
   setupEventListeners();
   registerServiceWorker();
@@ -4089,10 +4791,8 @@ function init() {
 
 function startRealApp() {
   setTimeout(() => {
-    if (PinLock.isLockedNow()) {
-      PinLock.showLockScreen();
-    } else {
-      proceedToApp();
+    startAuthFlow();
+    if (state.account.registered && state.account.loggedIn && !PinLock.isLockedNow()) {
       const params = new URLSearchParams(window.location.search);
       if (params.get('action') === 'add-task') setTimeout(() => openTaskModal(), 500);
       if (params.get('action') === 'add-alarm') setTimeout(() => { switchTab('alarms'); openAlarmModal(); }, 500);

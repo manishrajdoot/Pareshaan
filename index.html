@@ -39,6 +39,11 @@
 
   <!-- Website Landing Page (shown when NOT installed as an app) -->
   <div id="landing-page" class="hidden">
+    <div class="auth-bg-shapes">
+      <span class="blur-shape shape-1"></span>
+      <span class="blur-shape shape-2"></span>
+      <span class="blur-shape shape-3"></span>
+    </div>
     <div class="landing-hero">
       <img src="icons/icon-192.png" alt="Pareshaan" class="landing-logo" />
       <h1 class="landing-title">Pareshaan</h1>
@@ -88,19 +93,171 @@
     </div>
   </div>
 
-  <!-- First-launch name setup -->
-  <div id="name-setup-overlay" class="hidden">
-    <div class="pin-lock-content">
-      <div class="pin-lock-icon">😊</div>
-      <h2>What should we call you?</h2>
-      <p>Pareshaan will use this to greet you each time you open the app.</p>
-      <input type="text" id="name-setup-input" class="form-input" placeholder="Your name" maxlength="24" autocomplete="off" />
-      <button class="btn-primary" id="name-setup-btn" style="margin-top:14px;">Continue →</button>
+  <!-- Signup (first-time local account creation) -->
+  <div id="signup-overlay" class="hidden">
+    <div class="auth-bg-shapes">
+      <span class="blur-shape shape-1"></span>
+      <span class="blur-shape shape-2"></span>
+      <span class="blur-shape shape-3"></span>
+    </div>
+    <div class="auth-card signup-card">
+      <div class="auth-brand">
+        <img src="icons/icon-96.png" alt="Pareshaan" class="auth-logo" />
+        <h2>Create your Pareshaan account</h2>
+        <p>Local & private — your data never leaves this device.</p>
+      </div>
+
+      <div class="signup-progress-dots">
+        <span class="signup-progress-dot"></span>
+        <span class="signup-progress-dot"></span>
+        <span class="signup-progress-dot"></span>
+        <span class="signup-progress-dot"></span>
+        <span class="signup-progress-dot"></span>
+      </div>
+
+      <!-- Step 1: Basic Info -->
+      <div id="signup-step-1" class="signup-step">
+        <h3 class="auth-step-title">👤 Basic Info</h3>
+        <div class="form-row">
+          <input type="text" id="signup-firstname" class="form-input" placeholder="First Name *" maxlength="30" />
+          <input type="text" id="signup-lastname" class="form-input" placeholder="Last Name" maxlength="30" />
+        </div>
+        <input type="text" id="signup-username" class="form-input" placeholder="Username *" maxlength="20" autocomplete="off" />
+        <input type="email" id="signup-email" class="form-input" placeholder="Email *" maxlength="60" autocomplete="off" />
+        <input type="tel" id="signup-mobile" class="form-input" placeholder="Mobile Number *" maxlength="15" autocomplete="off" />
+        <button class="btn-primary auth-btn signup-next-btn">Next →</button>
+      </div>
+
+      <!-- Step 2: Additional Info -->
+      <div id="signup-step-2" class="signup-step hidden">
+        <h3 class="auth-step-title">🏠 Additional Info</h3>
+        <label class="auth-field-label">Date of Birth *</label>
+        <input type="date" id="signup-dob" class="form-input" />
+        <div class="form-row">
+          <input type="text" id="signup-country" class="form-input" placeholder="Country *" list="country-list" maxlength="40" />
+          <input type="text" id="signup-state" class="form-input" placeholder="State / Province" maxlength="40" />
+        </div>
+        <datalist id="country-list">
+          <option value="India"></option><option value="United States"></option>
+          <option value="United Kingdom"></option><option value="Canada"></option>
+          <option value="Australia"></option><option value="Germany"></option>
+          <option value="Pakistan"></option><option value="Bangladesh"></option>
+          <option value="Nepal"></option><option value="United Arab Emirates"></option>
+        </datalist>
+        <textarea id="signup-address" class="form-textarea" rows="2" placeholder="Address" maxlength="200"></textarea>
+        <input type="text" id="signup-pincode" class="form-input" placeholder="Pin / ZIP Code" maxlength="10" />
+        <div class="form-row auth-btn-row">
+          <button class="btn-secondary auth-btn signup-prev-btn">← Back</button>
+          <button class="btn-primary auth-btn signup-next-btn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Security -->
+      <div id="signup-step-3" class="signup-step hidden">
+        <h3 class="auth-step-title">🔐 Security</h3>
+        <div class="password-field-row">
+          <input type="password" id="signup-password" class="form-input" placeholder="Password (min 6 chars) *" maxlength="40" />
+          <button type="button" class="toggle-password-btn" data-target="signup-password">👁️</button>
+        </div>
+        <div class="password-field-row">
+          <input type="password" id="signup-password-confirm" class="form-input" placeholder="Confirm Password *" maxlength="40" />
+          <button type="button" class="toggle-password-btn" data-target="signup-password-confirm">👁️</button>
+        </div>
+        <label class="auth-field-label">Security Question (for password recovery)</label>
+        <select id="signup-security-question" class="form-select">
+          <option value="">Choose a question...</option>
+          <option value="What was your first pet's name?">What was your first pet's name?</option>
+          <option value="What is your favorite teacher's name?">What is your favorite teacher's name?</option>
+          <option value="What city were you born in?">What city were you born in?</option>
+          <option value="What was your childhood nickname?">What was your childhood nickname?</option>
+        </select>
+        <input type="text" id="signup-security-answer" class="form-input" placeholder="Your answer *" maxlength="60" />
+        <div class="form-row auth-btn-row">
+          <button class="btn-secondary auth-btn signup-prev-btn">← Back</button>
+          <button class="btn-primary auth-btn signup-next-btn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Step 4: App Lock PIN -->
+      <div id="signup-step-4" class="signup-step hidden">
+        <h3 class="auth-step-title">🔒 Set a 4-Digit App Lock PIN</h3>
+        <p class="field-hint">You'll use this short PIN to quickly unlock Pareshaan every day.</p>
+        <div class="password-field-row">
+          <input type="password" id="signup-pin" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input" placeholder="4-digit PIN" />
+          <button type="button" class="toggle-password-btn" data-target="signup-pin">👁️</button>
+        </div>
+        <div class="password-field-row">
+          <input type="password" id="signup-pin-confirm" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input" placeholder="Confirm PIN" />
+          <button type="button" class="toggle-password-btn" data-target="signup-pin-confirm">👁️</button>
+        </div>
+        <div class="form-row auth-btn-row">
+          <button class="btn-secondary auth-btn signup-prev-btn">← Back</button>
+          <button class="btn-primary auth-btn signup-next-btn">Next →</button>
+        </div>
+      </div>
+
+      <!-- Step 5: Human verification -->
+      <div id="signup-step-5" class="signup-step hidden">
+        <h3 class="auth-step-title">🧩 Quick Human Check</h3>
+        <p id="signup-captcha-question" class="pin-captcha-question">? + ? = ?</p>
+        <input type="number" id="signup-captcha-input" class="form-input" placeholder="Your answer" />
+        <p id="signup-captcha-error" class="pin-error hidden">Not quite — try the new problem.</p>
+        <div class="form-row auth-btn-row">
+          <button class="btn-secondary auth-btn" id="signup-captcha-refresh-btn" type="button">🔄 New</button>
+          <button class="btn-secondary auth-btn signup-prev-btn">← Back</button>
+          <button class="btn-primary auth-btn" id="signup-finish-btn">✅ Create Account</button>
+        </div>
+      </div>
+
+      <p id="signup-quote" class="auth-quote"></p>
+    </div>
+  </div>
+
+  <!-- Login (returning users after logout) -->
+  <div id="login-overlay" class="hidden">
+    <div class="auth-bg-shapes">
+      <span class="blur-shape shape-1"></span>
+      <span class="blur-shape shape-2"></span>
+      <span class="blur-shape shape-3"></span>
+    </div>
+    <div class="auth-card login-card">
+      <div class="auth-brand">
+        <img src="icons/icon-96.png" alt="Pareshaan" class="auth-logo" />
+        <h2>Welcome back</h2>
+        <p>Log in to continue to Pareshaan.</p>
+      </div>
+
+      <input type="text" id="login-username" class="form-input" placeholder="Username or Email" autocomplete="off" />
+      <div class="password-field-row">
+        <input type="password" id="login-password" class="form-input" placeholder="Password" />
+        <button type="button" class="toggle-password-btn" data-target="login-password">👁️</button>
+      </div>
+      <p id="login-error" class="pin-error hidden">Incorrect username/email or password.</p>
+      <button class="btn-primary auth-btn" id="login-btn">🔓 Log In</button>
+      <button class="landing-continue-btn" id="forgot-password-link">Forgot password?</button>
+
+      <div id="login-forgot-panel" class="hidden forgot-panel">
+        <p class="auth-field-label">Security Question:</p>
+        <p id="forgot-question-text" class="pin-captcha-question" style="font-size:0.95rem;">—</p>
+        <input type="text" id="forgot-answer-input" class="form-input" placeholder="Your answer" />
+        <button class="btn-secondary auth-btn" id="forgot-verify-btn" type="button">Verify Answer</button>
+
+        <div id="forgot-new-password-fields" class="hidden" style="margin-top:12px;">
+          <input type="password" id="forgot-new-password" class="form-input" placeholder="New Password" />
+          <input type="password" id="forgot-new-password-confirm" class="form-input" placeholder="Confirm New Password" />
+          <button class="btn-primary auth-btn" id="forgot-reset-btn" type="button">Update Password</button>
+        </div>
+      </div>
     </div>
   </div>
 
   <!-- Greeting animation shown every time the app opens -->
   <div id="greeting-overlay" class="hidden">
+    <div class="auth-bg-shapes">
+      <span class="blur-shape shape-1"></span>
+      <span class="blur-shape shape-2"></span>
+      <span class="blur-shape shape-3"></span>
+    </div>
     <div class="greeting-content">
       <div class="greeting-icon">⏰</div>
       <h2 id="greeting-title">Hello! 👋</h2>
@@ -142,6 +299,10 @@
 
     <!-- Header -->
     <header class="app-header">
+      <div class="header-bg-shapes">
+        <span class="header-blur-shape hshape-1"></span>
+        <span class="header-blur-shape hshape-2"></span>
+      </div>
       <div class="header-left">
         <div class="app-logo">
           <img src="icons/icon-96.png" alt="Pareshaan" class="app-logo-img" />
@@ -454,6 +615,14 @@
         </div>
 
         <div class="settings-group">
+          <div class="settings-row">
+            <label class="settings-label">👤 Account</label>
+            <button class="btn-danger btn-small" id="logout-btn">🚪 Log Out</button>
+          </div>
+          <p class="field-hint" id="account-username-display"></p>
+        </div>
+
+        <div class="settings-group">
           <label class="settings-label">😊 Your Name</label>
           <div class="form-row" style="margin-top:0;">
             <input type="text" id="settings-name-input" class="form-input" placeholder="Your name" maxlength="24" />
@@ -645,7 +814,7 @@
           <img src="icons/icon-192.png" alt="Pareshaan logo" class="about-logo-img" />
           <h2 class="about-title">Pareshaan</h2>
           <p class="about-subtitle">Your daily tasks, alarms & reminders — all in one place.</p>
-          <p class="about-version">Version 7.0.0</p>
+          <p class="about-version">Version 9.0.0</p>
           <p class="about-desc">
             Pareshaan is a smart daily task manager and reminder app that keeps you on top of everything you need to do.
             Never forget a task again — Pareshaan's got you covered! 😄
@@ -653,7 +822,8 @@
           <div class="about-features">
             <div class="feature-item">✅ Tasks with Subtasks & Tags</div>
             <div class="feature-item">🔁 Recurring Tasks</div>
-            <div class="feature-item">📝 Quick Notes</div>
+            <div class="feature-item">📝 Rich Notes + Music</div>
+            <div class="feature-item">🔐 Local Login & Signup</div>
             <div class="feature-item">💬 Daily Motivation Quote</div>
             <div class="feature-item">↕️ Drag & Drop Reorder</div>
             <div class="feature-item">☑️ Bulk Select Actions</div>
@@ -981,8 +1151,30 @@
         <button class="modal-close" data-close="notes-modal">✕</button>
       </div>
       <div class="modal-body">
+
+        <!-- Background music while note-taking -->
+        <div class="note-music-row">
+          <input type="text" id="youtube-url-input" class="form-input" placeholder="🎵 Paste a YouTube link for background music..." />
+          <button class="btn-secondary btn-small" id="play-music-btn">➕ Add & Play</button>
+        </div>
+
+        <!-- Formatting toolbar -->
+        <div class="note-toolbar">
+          <button type="button" class="note-tool-btn" data-md="**" data-wrap="true" title="Bold"><b>B</b></button>
+          <button type="button" class="note-tool-btn" data-md="*" data-wrap="true" title="Italic"><i>I</i></button>
+          <button type="button" class="note-tool-btn" data-md="~~" data-wrap="true" title="Strikethrough"><s>S</s></button>
+          <button type="button" class="note-tool-btn" data-md="`" data-wrap="true" title="Code">{ }</button>
+          <button type="button" class="note-tool-btn" data-md="# " data-wrap="false" title="Heading">H</button>
+          <button type="button" class="note-tool-btn" data-md="&gt; " data-wrap="false" title="Quote">"</button>
+          <button type="button" class="note-tool-btn" data-md="- " data-wrap="false" title="Bullet list">•</button>
+          <button type="button" class="note-tool-btn" data-md="1. " data-wrap="false" title="Numbered list">1.</button>
+          <button type="button" class="note-tool-btn" data-md="- [ ] " data-wrap="false" title="Checklist">☑</button>
+          <button type="button" class="note-tool-btn" id="note-voice-btn" title="Voice input">🎙️</button>
+        </div>
+
         <div class="note-add-row">
-          <textarea id="new-note-input" class="form-textarea" rows="2" maxlength="200" placeholder="Jot something down..."></textarea>
+          <textarea id="new-note-input" class="form-textarea" rows="3" maxlength="500" placeholder="Jot something down... (supports **bold**, *italic*, lists, and more)"></textarea>
+          <span id="note-word-count" class="note-word-count">0 words · 0/500</span>
           <div class="note-color-picker">
             <button class="note-color-btn color-yellow active" data-color="yellow" title="Yellow"></button>
             <button class="note-color-btn color-pink" data-color="pink" title="Pink"></button>
@@ -992,6 +1184,16 @@
             <button class="btn-primary btn-small" id="add-note-btn">+ Add</button>
           </div>
         </div>
+
+        <div class="note-search-sort-row">
+          <input type="text" id="note-search-input" class="form-input" placeholder="🔍 Search notes..." />
+          <select id="note-sort-select" class="form-select">
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="color">By Color</option>
+          </select>
+        </div>
+
         <div class="notes-grid" id="notes-grid"></div>
         <div class="empty-state" id="notes-empty" style="display:none;">
           <div class="empty-icon">📝</div>
@@ -999,6 +1201,38 @@
           <p>Jot down quick thoughts, links, or reminders here.</p>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Persistent background music mini-player (survives closing Notes) -->
+  <div id="youtube-player-bar" class="hidden">
+    <div id="youtube-iframe-container" class="youtube-iframe-hidden"></div>
+
+    <!-- Collapsed row: always visible -->
+    <div class="player-collapsed-row">
+      <img id="youtube-thumb" class="player-thumb" src="" alt="" />
+      <span id="youtube-track-label" class="player-track-label">🎵 Now Playing</span>
+      <button id="youtube-prev-btn" title="Previous">⏮️</button>
+      <button id="youtube-playpause-btn" title="Play/Pause">⏸️</button>
+      <button id="youtube-next-btn" title="Next">⏭️</button>
+      <button id="youtube-expand-btn" title="Expand">▲</button>
+      <button id="youtube-stop-btn" title="Stop">✕</button>
+    </div>
+
+    <!-- Expanded panel: progress, volume, queue -->
+    <div class="player-expanded-panel">
+      <div class="player-progress-row">
+        <div class="player-progress-track">
+          <div id="youtube-progress-fill" class="player-progress-fill"></div>
+        </div>
+        <input type="range" id="youtube-seek" class="player-seek-input" min="0" max="100" value="0" />
+        <span id="youtube-time-label" class="player-time-label">0:00 / 0:00</span>
+      </div>
+      <div class="player-volume-row">
+        <span id="youtube-volume-icon">🔊</span>
+        <input type="range" id="youtube-volume" min="0" max="100" value="70" />
+      </div>
+      <div id="music-queue-list" class="music-queue-list"></div>
     </div>
   </div>
 
@@ -1080,6 +1314,8 @@
   <!-- Main JS -->
   <!-- html2canvas: used only for the optional "Export Insights as Image" feature -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <!-- YouTube IFrame API: used only for the optional background-music player in Notes -->
+  <script src="https://www.youtube.com/iframe_api"></script>
   <script src="app.js"></script>
 </body>
 </html>
