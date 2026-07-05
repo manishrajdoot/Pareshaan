@@ -11,7 +11,7 @@
 // =============================================
 
 const APP_KEY = 'pareshaan_data';
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '7.0.0';
 
 const defaultState = {
   tasks: [],
@@ -43,6 +43,7 @@ const defaultState = {
     dailyGoal: 0,
     weeklyGoal: 0,
     onboardingSeen: false,
+    pinSecurityOnboarded: false,
     dailyQuote: null
   }
 };
@@ -724,6 +725,72 @@ function logNotificationHistory(title, body) {
   state.notificationHistory.unshift({ title, body, timestamp: Date.now() });
   if (state.notificationHistory.length > 50) state.notificationHistory.length = 50;
   saveState();
+}
+
+// =============================================
+// FIRST-TIME PIN SECURITY SETUP (captcha + guidelines)
+// =============================================
+
+let pinSetupStep = 'pin'; // 'captcha' | 'guidelines' | 'pin'
+let pinCaptchaAnswer = null;
+
+function beginPinSetupFlow() {
+  if (state.settings.pinSecurityOnboarded) {
+    pinSetupStep = 'pin';
+  } else {
+    pinSetupStep = 'captcha';
+    generatePinCaptcha();
+  }
+  renderPinSetupStep();
+}
+
+function generatePinCaptcha() {
+  const a = Math.floor(Math.random() * 40) + 5;
+  const b = Math.floor(Math.random() * 30) + 3;
+  const ops = ['+', '-', '×'];
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  let answer;
+  if (op === '+') answer = a + b;
+  else if (op === '-') answer = a - b;
+  else answer = a * b;
+  pinCaptchaAnswer = answer;
+  const qEl = document.getElementById('pin-captcha-question');
+  if (qEl) qEl.textContent = `${a} ${op} ${b} = ?`;
+  const inputEl = document.getElementById('pin-captcha-input');
+  if (inputEl) inputEl.value = '';
+  document.getElementById('pin-captcha-error')?.classList.add('hidden');
+}
+
+function verifyPinCaptcha() {
+  const input = document.getElementById('pin-captcha-input');
+  if (parseInt(input?.value, 10) === pinCaptchaAnswer) {
+    pinSetupStep = 'guidelines';
+    renderPinSetupStep();
+  } else {
+    document.getElementById('pin-captcha-error')?.classList.remove('hidden');
+    generatePinCaptcha();
+    VibrationEngine.vibrate([100, 50, 100]);
+  }
+}
+
+function checkGuidelinesComplete() {
+  const boxes = document.querySelectorAll('.guideline-check');
+  const allChecked = Array.from(boxes).every(b => b.checked);
+  const btn = document.getElementById('guidelines-continue-btn');
+  if (btn) btn.disabled = !allChecked;
+}
+
+function proceedFromGuidelines() {
+  state.settings.pinSecurityOnboarded = true;
+  saveState();
+  pinSetupStep = 'pin';
+  renderPinSetupStep();
+}
+
+function renderPinSetupStep() {
+  document.getElementById('pin-captcha-step')?.classList.toggle('hidden', pinSetupStep !== 'captcha');
+  document.getElementById('pin-guidelines-step')?.classList.toggle('hidden', pinSetupStep !== 'guidelines');
+  document.getElementById('pin-entry-step')?.classList.toggle('hidden', pinSetupStep !== 'pin');
 }
 
 // =============================================
@@ -1422,7 +1489,6 @@ function renderTasks(filter = 'all') {
     const isBlocked = depTask && !depTask.done;
     card.className = `task-card priority-${task.priority} ${task.done ? 'completed' : ''} ${bulkMode ? 'bulk-mode' : ''} ${isSelected ? 'selected' : ''} ${isBlocked ? 'blocked' : ''}`;
     card.dataset.id = task.id;
-    if (dragEnabled && !bulkMode) card.draggable = true;
 
     const overdue = !task.done && isOverdue(task.date, task.time);
     const subtasks = task.subtasks || [];
@@ -1470,7 +1536,7 @@ function renderTasks(filter = 'all') {
       <div class="swipe-bg swipe-bg-complete">✅ Complete</div>
       <div class="swipe-bg swipe-bg-delete">🗑️ Delete</div>
       <div class="task-card-inner">
-        ${dragEnabled && !bulkMode ? '<span class="drag-handle" title="Drag to reorder">⠿</span>' : ''}
+        ${dragEnabled && !bulkMode ? '<span class="drag-handle" draggable="true" title="Drag to reorder">⠿</span>' : ''}
         <div class="task-checkbox ${task.done ? 'checked' : ''} ${isSelected ? 'is-selected' : ''}" data-id="${task.id}" role="button" aria-label="Toggle task"></div>
         <div class="task-body">
           <div class="task-title">${isBlocked ? '🔒 ' : ''}${escapeHtml(task.title)}</div>
@@ -3373,11 +3439,17 @@ window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
   document.getElementById('install-banner')?.classList.remove('hidden');
+  document.getElementById('landing-manual-note')?.classList.add('hidden');
 });
 
 window.addEventListener('appinstalled', () => {
   document.getElementById('install-banner')?.classList.add('hidden');
   showToast('🎉', 'Pareshaan installed!');
+  const landingNote = document.getElementById('landing-manual-note');
+  if (landingNote) {
+    landingNote.classList.remove('hidden');
+    landingNote.innerHTML = '✅ Installed! Open Pareshaan from your home screen or app list.';
+  }
 });
 
 async function installApp() {
@@ -3393,6 +3465,13 @@ async function installApp() {
 // =============================================
 
 function setupEventListeners() {
+
+  // Landing page (website view)
+  document.getElementById('landing-install-btn')?.addEventListener('click', () => {
+    if (deferredInstallPrompt) installApp();
+    else document.getElementById('landing-manual-note')?.classList.remove('hidden');
+  });
+  document.getElementById('landing-continue-btn')?.addEventListener('click', hideLandingPageAndStartApp);
 
   // Name setup (first launch)
   document.getElementById('name-setup-btn')?.addEventListener('click', completeNameSetup);
@@ -3701,10 +3780,20 @@ function setupEventListeners() {
   document.getElementById('settings-pin-toggle')?.addEventListener('change', (e) => {
     if (e.target.checked) {
       document.getElementById('pin-setup-fields')?.classList.remove('hidden');
+      beginPinSetupFlow();
     } else {
       disablePinLock();
     }
   });
+  document.getElementById('pin-captcha-verify-btn')?.addEventListener('click', verifyPinCaptcha);
+  document.getElementById('pin-captcha-refresh-btn')?.addEventListener('click', generatePinCaptcha);
+  document.getElementById('pin-captcha-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') verifyPinCaptcha();
+  });
+  document.querySelectorAll('.guideline-check').forEach(box => {
+    box.addEventListener('change', checkGuidelinesComplete);
+  });
+  document.getElementById('guidelines-continue-btn')?.addEventListener('click', proceedFromGuidelines);
   document.getElementById('pin-setup-confirm-btn')?.addEventListener('click', () => {
     const pin = document.getElementById('pin-setup-input').value.trim();
     const confirmField = document.getElementById('pin-setup-confirm-input');
@@ -3955,8 +4044,31 @@ function finishOnboarding() {
   document.getElementById('onboarding-overlay')?.classList.add('hidden');
 }
 
+// =============================================
+// STANDALONE (INSTALLED APP) DETECTION
+// =============================================
+
+function isStandaloneMode() {
+  return window.matchMedia('(display-mode: standalone)').matches ||
+         window.matchMedia('(display-mode: fullscreen)').matches ||
+         window.matchMedia('(display-mode: minimal-ui)').matches ||
+         window.navigator.standalone === true; // iOS Safari "Add to Home Screen"
+}
+
+function showLandingPage() {
+  document.getElementById('splash-screen')?.classList.add('hidden');
+  document.getElementById('landing-page')?.classList.remove('hidden');
+  const canPrompt = !!deferredInstallPrompt;
+  document.getElementById('landing-manual-note')?.classList.toggle('hidden', canPrompt);
+}
+
+function hideLandingPageAndStartApp() {
+  document.getElementById('landing-page')?.classList.add('hidden');
+  startRealApp();
+}
+
 function init() {
-  console.log('%c⏰ Pareshaan v5.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
+  console.log('%c⏰ Pareshaan v7.0.0', 'color: #7c3aed; font-size: 18px; font-weight: bold;');
 
   setupEventListeners();
   registerServiceWorker();
@@ -3965,6 +4077,17 @@ function init() {
     state.settings.notificationsEnabled = true;
   }
 
+  if (!isStandaloneMode()) {
+    // Viewed as a plain website tab — show the landing page instead of the app.
+    // Installing (or choosing "Continue in browser") reveals the real app.
+    showLandingPage();
+    return;
+  }
+
+  startRealApp();
+}
+
+function startRealApp() {
   setTimeout(() => {
     if (PinLock.isLockedNow()) {
       PinLock.showLockScreen();

@@ -37,6 +37,33 @@
 </head>
 <body>
 
+  <!-- Website Landing Page (shown when NOT installed as an app) -->
+  <div id="landing-page" class="hidden">
+    <div class="landing-hero">
+      <img src="icons/icon-192.png" alt="Pareshaan" class="landing-logo" />
+      <h1 class="landing-title">Pareshaan</h1>
+      <p class="landing-tagline">Your daily tasks, alarms & reminders — all in one place.</p>
+
+      <div class="landing-features">
+        <div class="landing-feature"><span>📋</span> Smart task lists</div>
+        <div class="landing-feature"><span>⏰</span> Reliable alarms</div>
+        <div class="landing-feature"><span>🔔</span> Timely reminders</div>
+        <div class="landing-feature"><span>📅</span> Built-in calendar</div>
+        <div class="landing-feature"><span>📊</span> Progress insights</div>
+        <div class="landing-feature"><span>🔒</span> 100% private & offline</div>
+      </div>
+
+      <button class="btn-primary landing-install-btn" id="landing-install-btn">📲 Install Pareshaan</button>
+      <p class="landing-manual-note" id="landing-manual-note">
+        On iPhone/iPad: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.<br />
+        On desktop Chrome/Edge: use the install icon in the address bar.
+      </p>
+
+      <button class="landing-continue-btn" id="landing-continue-btn">Continue in browser →</button>
+      <p class="landing-footer">Made with ❤️ by Manish Rajdoot</p>
+    </div>
+  </div>
+
   <!-- Splash Screen -->
   <div id="splash-screen">
     <div class="splash-content">
@@ -136,50 +163,52 @@
         </button>
       </div>
     </header>
-    <div class="header-subline">
-      <span id="current-date" class="header-date"></span>
-      <span class="header-tagline">Stay on track. Stay focused.</span>
-    </div>
+    <div class="dashboard-row">
+      <div class="header-subline">
+        <span id="current-date" class="header-date"></span>
+        <span class="header-tagline">Stay on track. Stay focused.</span>
+      </div>
 
-    <!-- Live Clock -->
-    <section class="clock-section">
-      <div class="clock-card">
-        <div id="live-clock" class="live-clock">00:00:00</div>
-        <div id="live-day" class="live-day">Monday</div>
-        <div class="clock-decoration">
-          <div class="pulse-ring"></div>
-          <div class="pulse-ring delay-1"></div>
-          <div class="pulse-ring delay-2"></div>
+      <!-- Live Clock -->
+      <section class="clock-section">
+        <div class="clock-card">
+          <div id="live-clock" class="live-clock">00:00:00</div>
+          <div id="live-day" class="live-day">Monday</div>
+          <div class="clock-decoration">
+            <div class="pulse-ring"></div>
+            <div class="pulse-ring delay-1"></div>
+            <div class="pulse-ring delay-2"></div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Daily Motivational Quote -->
-    <section class="quote-card">
-      <span class="quote-mark">❝</span>
-      <p id="quote-text" class="quote-text">Loading today's motivation...</p>
-      <p id="quote-author" class="quote-author">—</p>
-    </section>
+      <!-- Daily Motivational Quote -->
+      <section class="quote-card">
+        <span class="quote-mark">❝</span>
+        <p id="quote-text" class="quote-text">Loading today's motivation...</p>
+        <p id="quote-author" class="quote-author">—</p>
+      </section>
 
-    <!-- Stats Bar -->
-    <section class="stats-bar">
-      <div class="stat-card">
-        <span class="stat-num" id="stat-total">0</span>
-        <span class="stat-label">Total Tasks</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-num" id="stat-done">0</span>
-        <span class="stat-label">Done</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-num" id="stat-pending">0</span>
-        <span class="stat-label">Pending</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-num" id="stat-alarms">0</span>
-        <span class="stat-label">Alarms</span>
-      </div>
-    </section>
+      <!-- Stats Bar -->
+      <section class="stats-bar">
+        <div class="stat-card">
+          <span class="stat-num" id="stat-total">0</span>
+          <span class="stat-label">Total Tasks</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="stat-done">0</span>
+          <span class="stat-label">Done</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="stat-pending">0</span>
+          <span class="stat-label">Pending</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="stat-alarms">0</span>
+          <span class="stat-label">Alarms</span>
+        </div>
+      </section>
+    </div>
 
     <!-- Progress Bar -->
     <section class="progress-section" id="progress-section">
@@ -535,9 +564,46 @@
             </label>
           </div>
           <div class="pin-setup-fields hidden" id="pin-setup-fields">
-            <input type="password" id="pin-setup-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input" placeholder="Set a 4-digit PIN" />
-            <input type="password" id="pin-setup-confirm-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input hidden" placeholder="Confirm your PIN" />
-            <button class="btn-secondary" id="pin-setup-confirm-btn">Set PIN</button>
+
+            <!-- Step 1: Human verification (first-time only) -->
+            <div id="pin-captcha-step" class="pin-setup-step hidden">
+              <p class="challenge-label" style="color:var(--text);">🧩 Quick check — solve this to continue:</p>
+              <p id="pin-captcha-question" class="pin-captcha-question">? + ? = ?</p>
+              <input type="number" id="pin-captcha-input" class="form-input" placeholder="Your answer" />
+              <p id="pin-captcha-error" class="pin-error hidden" style="text-align:left;">Not quite — try the new problem below.</p>
+              <div class="form-row" style="margin-top:10px;">
+                <button class="btn-secondary" id="pin-captcha-refresh-btn" type="button">🔄 New Problem</button>
+                <button class="btn-primary" id="pin-captcha-verify-btn" type="button">Verify</button>
+              </div>
+            </div>
+
+            <!-- Step 2: One-time guidelines (first-time only) -->
+            <div id="pin-guidelines-step" class="pin-setup-step hidden">
+              <p class="challenge-label" style="color:var(--text);">📋 Before you set a PIN:</p>
+              <label class="checkbox-label guideline-row">
+                <input type="checkbox" class="guideline-check" />
+                <span class="checkmark"></span>
+                My PIN is stored only on this device — Pareshaan has no servers.
+              </label>
+              <label class="checkbox-label guideline-row">
+                <input type="checkbox" class="guideline-check" />
+                <span class="checkmark"></span>
+                If I forget my PIN, I'll need to clear app data to get back in (this deletes my tasks too).
+              </label>
+              <label class="checkbox-label guideline-row">
+                <input type="checkbox" class="guideline-check" />
+                <span class="checkmark"></span>
+                I'll keep my PIN private and choose one I'll remember.
+              </label>
+              <button class="btn-primary" id="guidelines-continue-btn" style="margin-top:6px;" disabled>Continue →</button>
+            </div>
+
+            <!-- Step 3: Enter + confirm PIN -->
+            <div id="pin-entry-step" class="pin-setup-step hidden">
+              <input type="password" id="pin-setup-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input" placeholder="Set a 4-digit PIN" />
+              <input type="password" id="pin-setup-confirm-input" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="form-input hidden" placeholder="Confirm your PIN" />
+              <button class="btn-secondary" id="pin-setup-confirm-btn">Set PIN</button>
+            </div>
           </div>
         </div>
 
@@ -579,7 +645,7 @@
           <img src="icons/icon-192.png" alt="Pareshaan logo" class="about-logo-img" />
           <h2 class="about-title">Pareshaan</h2>
           <p class="about-subtitle">Your daily tasks, alarms & reminders — all in one place.</p>
-          <p class="about-version">Version 5.0.0</p>
+          <p class="about-version">Version 7.0.0</p>
           <p class="about-desc">
             Pareshaan is a smart daily task manager and reminder app that keeps you on top of everything you need to do.
             Never forget a task again — Pareshaan's got you covered! 😄

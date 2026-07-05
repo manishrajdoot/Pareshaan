@@ -4,7 +4,7 @@
 
 Offline-ready · Dark/Light mode · Push notifications · Vibration & audio alerts · Works on mobile and desktop.
 
-![Version](https://img.shields.io/badge/version-5.0.0-7c3aed?style=flat-square)
+![Version](https://img.shields.io/badge/version-7.0.0-7c3aed?style=flat-square)
 ![License](https://img.shields.io/badge/license-Boost%201.0-blue?style=flat-square)
 ![PWA](https://img.shields.io/badge/PWA-installable-success?style=flat-square)
 
@@ -130,6 +130,31 @@ The optional "Export Insights as Image" feature loads html2canvas from a CDN, an
 motivational quote tries a public quotes API — both need an internet connection to fetch
 fresh content and fall back gracefully (a bundled quote list) when offline; everything else
 works fully offline.
+
+## 🗺️ What's New in v7.0.0
+
+- **Website vs. installed app**: opening the URL in a regular browser tab now shows a
+  proper landing page (hero, features, install button) instead of the task-manager UI.
+  The full app only appears once it's installed to your home screen/desktop — or if you
+  tap "Continue in browser" on the landing page.
+- Fixed a desktop layout bug where the clock and quote cards were squeezed into the
+  sidebar's width and overflowing. The dashboard (clock, quote, stats) now sits in its
+  own full-width row above the sidebar, sized correctly at every breakpoint.
+- Added a genuine tablet layout (640–1023px) distinct from both the phone and desktop
+  designs, plus a roomier cap for very large/4K displays.
+
+## 🗺️ What's New in v6.0.0
+
+- Fixed a desktop bug where dragging text/cards with a mouse caused native browser
+  drag-ghosting and text selection to fire unintentionally — reorder now only
+  activates from the small drag-handle, and the app disables stray text selection
+  and drag behavior everywhere else (inputs, notes, and quotes remain selectable)
+- Real desktop layout: sidebar navigation, a cinematic blurred background, and a
+  multi-column view for tasks/badges/notes on larger screens — no longer just a
+  stretched mobile view
+- First-time PIN setup now includes a one-time human-verification step (a random
+  math problem, regenerated on request) followed by a short one-time guidelines
+  checklist, before you enter and confirm your PIN
 
 ## 🗺️ What's New in v5.0.0
 
